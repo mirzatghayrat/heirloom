@@ -84,8 +84,9 @@ made-up folder names.
 
 The map and much of the app's structure come from
 [Strata](https://github.com/Glimmer-X/Strata) by Glimmer-X, used under the
-MIT License. See [LICENSE](LICENSE).
+MIT License. Its notice is in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).
