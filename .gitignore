@@ -1,0 +1,22 @@
+# Build products (scripts/clean.sh removes them)
+.build/
+build/
+
+# SwiftPM / Xcode
+.swiftpm/
+Package.resolved
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+
+# Local settings: bundle id, signing identity. Never committed.
+local.env
+Config/Local.xcconfig
+
+# Never commit real responses from your server: they hold names and paths.
+Fixtures/real/
+
+# macOS
+.DS_Store
+._*
