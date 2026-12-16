@@ -1,6 +1,7 @@
 import AppKit
 import ScanCore
 import SwiftUI
+import OSLog
 
 /// Sizes shared by the window layout and by whoever needs to know the map's size up front.
 enum Metrics {
@@ -245,6 +246,20 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// True while the 连接设置 card is open.
+    @Published var connectionSettingsOpen = false
+
+    /// Saves what 连接设置 tested: the addresses and code to the Keychain, the rest to settings.
+    func saveConnection(_ p: Pairing, tailnet: String?, extraShares: [String], outsideFirst: Bool) {
+        guard Keychain.save(p) else { flash(String(localized: "钥匙串保存失败，什么都没改。")); return }
+        pairing = p
+        if let tailnet { UserDefaults.standard.set(tailnet, forKey: "homeTailnet") }
+        ShareMap.setExtraShares(extraShares)
+        Route.usesRemote = outsideFirst && p.remoteBaseURL != nil
+        flash(String(localized: "连接设置已保存。"))
+        refresh()
+    }
+
     func unpair() {
         pairing = nil
         catalog = nil
@@ -412,6 +427,14 @@ final class AppModel: ObservableObject {
     /// The Mac mini's report and the copies moving in. Missing parts stay as they were.
     func loadStatus() async {
         guard let client, !isDemo else { return }
+        // The Tailscale name (name.tailnet.ts.net): macOS allows plain HTTP to ts.net only, so
+        // the 100.x address is not used.
+        if let json = try? await client.json("/api/v1/health") {
+            if let name = json["remote_address"].string, name.contains(".ts.net") { learnRemoteAddress(name) }
+            if let tailnet = json["tailnet"].string, !tailnet.isEmpty {
+                UserDefaults.standard.set(tailnet, forKey: "homeTailnet")
+            }
+        }
         if let json = try? await client.json("/api/v1/status") { status = Status(json) }
         if let json = try? await client.json("/api/v1/migrations") { migrations = Migrations(json) }
         if let json = try? await client.json("/api/v1/disks/health") { health = DiskHealth.list(json) }
@@ -419,6 +442,69 @@ final class AppModel: ObservableObject {
 
     /// The disks' health, in the order of `disks`.
     @Published var health: [DiskHealth] = []
+    /// Keeps the Mac mini's outside address (Tailscale) with the pairing, so the app can still
+    /// reach it away from home.
+    private func learnRemoteAddress(_ address: String?) {
+        guard var p = pairing, let address, !address.isEmpty, p.remoteURL != address else { return }
+        p.remoteURL = address
+        if Keychain.save(p) { pairing = p }
+    }
+
+    // MARK: Reaching home through Tailscale
+
+    static let log = Logger(subsystem: "dev.aralem.Heirloom", category: "connect")
+
+    /// True while the app switches Tailscale, connects, or looks for the Mac mini.
+    @Published private(set) var tailscaleWorking = false
+    /// What the last attempt found, when it did not get through.
+    @Published private(set) var tailscaleNote: String?
+
+    var canUseTailscale: Bool { problem == .offline && pairing != nil && !isDemo && TailscaleLink.installed }
+
+    /// With `switchAccount`, the button: puts this Mac's Tailscale on the account the Mac mini
+    /// is on and connects. Without it, the quiet try after the home address failed: only looks
+    /// for the Mac mini on the account already connected.
+    func reachHomeThroughTailscale(switchAccount: Bool) {
+        Self.log.info("tailscale: try (switch \(switchAccount)), usable \(self.canUseTailscale), busy \(self.tailscaleWorking)")
+        guard canUseTailscale, !tailscaleWorking else { return }
+        tailscaleWorking = true
+        tailscaleNote = nil
+        Task {
+            defer { tailscaleWorking = false }
+            var state = await TailscaleLink.state()
+            if switchAccount {
+                let home = UserDefaults.standard.string(forKey: "homeTailnet")
+                let accounts = await TailscaleLink.accounts()
+                if let home, let account = accounts.first(where: { $0.tailnet == home }), !account.active {
+                    _ = await TailscaleLink.run(["switch", account.id])
+                }
+                if !(await TailscaleLink.state()).running { _ = await TailscaleLink.run(["up"]) }
+                for _ in 0..<10 {
+                    state = await TailscaleLink.state()
+                    if state.running { break }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+            Self.log.info("tailscale: running \(state.running), \(state.peers.count) devices online")
+            guard state.running else {
+                if switchAccount, tailscaleNote == nil {
+                    tailscaleNote = String(localized: "Tailscale 没能连上。请打开 Tailscale 看看是不是需要登录。")
+                }
+                return
+            }
+            if pairing?.remoteURL == nil, let found = await TailscaleLink.findHeirloom(among: state.peers) {
+                learnRemoteAddress(found)
+            }
+            Self.log.info("tailscale: Mac mini found \(self.pairing?.remoteURL != nil)")
+            guard pairing?.remoteURL != nil else {
+                if switchAccount { tailscaleNote = String(localized: "Tailscale 已连上，但这个账号里找不到 Mac mini。如果现在登录的不是家里的账号，先在 Tailscale 里切过去再点一次；Heirloom 在家连上一次后会记住该用哪个账号。") }
+                return
+            }
+            Route.usesRemote = true
+            refresh()
+        }
+    }
+
     /// The health of the big disk, the one with the map.
     var mainHealth: DiskHealth? { health.first }
 
@@ -460,6 +546,8 @@ final class AppModel: ObservableObject {
         scan = nil
         withAnimation(.easeOut(duration: 0.3)) { refreshProgress = nil }
         problem = error
+        // Away from home with Tailscale already on: find the Mac mini there without a click.
+        if error == .offline, pairing?.remoteURL == nil { reachHomeThroughTailscale(switchAccount: false) }
         // A refused code is not forgotten on its own: the Mac mini may only be restarting.
         // The map stays, the reason shows, and 重新配对 is one click away.
         // Nothing saved and nothing reachable: there is still a window to show, with the reason.

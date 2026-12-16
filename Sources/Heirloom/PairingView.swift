@@ -7,6 +7,8 @@ struct PairingView: View {
 
     @State private var address = ""
     @State private var token = ""
+    /// The pairing saved before, if any: its code is kept when the field is left empty.
+    @State private var saved: Pairing?
     @State private var busy = false
     @State private var error: HeirloomError?
 
@@ -20,7 +22,7 @@ struct PairingView: View {
                 .fixedSize(horizontal: false, vertical: true)
             field("Mac mini 地址", prompt: "例如 my-mac-mini.local", text: $address, secure: false)
                 .padding(.top, 6)
-            field("配对码", prompt: "粘贴配对码", text: $token, secure: true)
+            field("配对码", prompt: saved == nil ? "粘贴配对码" : "留空就沿用已存的配对码", text: $token, secure: true)
             Text("配对码在 Mac mini 上服务文件夹的 secrets/pairing.token 里。它只存在这台 Mac 的钥匙串中。")
                 .font(.system(size: 12)).foregroundStyle(theme.secondaryText.color)
                 .fixedSize(horizontal: false, vertical: true)
@@ -35,13 +37,16 @@ struct PairingView: View {
             HStack(spacing: 10) {
                 Button(busy ? "正在连接…" : "连接") { connect() }
                     .buttonStyle(PillButton(theme: theme, filled: true))
-                    .disabled(busy || address.trimmingCharacters(in: .whitespaces).isEmpty || token.isEmpty)
+                    .disabled(busy || address.trimmingCharacters(in: .whitespaces).isEmpty || (token.isEmpty && saved == nil))
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.top, 8)
         }
         .frame(width: 440, alignment: .leading)
-        .onAppear { address = Keychain.load()?.serverURL ?? "" }
+        .onAppear {
+            saved = Keychain.load()
+            address = saved?.serverURL ?? ""
+        }
     }
 
     private func field(_ label: LocalizedStringKey, prompt: LocalizedStringKey, text: Binding<String>, secure: Bool) -> some View {
@@ -66,8 +71,10 @@ struct PairingView: View {
     private func connect() {
         busy = true
         error = nil
-        let candidate = Pairing(serverURL: address.trimmingCharacters(in: .whitespacesAndNewlines),
-                                token: token.trimmingCharacters(in: .whitespacesAndNewlines))
+        let typed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        var candidate = Pairing(serverURL: address.trimmingCharacters(in: .whitespacesAndNewlines),
+                                token: typed.isEmpty ? saved?.token ?? "" : typed)
+        candidate.remoteURL = saved?.remoteURL
         Task {
             error = await model.pair(candidate)
             busy = false

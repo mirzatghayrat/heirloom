@@ -9,7 +9,18 @@ nonisolated enum ShareMap {
     /// `defaults write <bundle id> extraShares -dict Media Media`.
     static var defaults: [String: String] {
         let extra = UserDefaults.standard.dictionary(forKey: "extraShares") as? [String: String] ?? [:]
-        return extra.merging(["Family": "Family", "Family/搬家中转": "搬家中转", "Photos": "Photos"]) { _, fixed in fixed }
+        return extra.merging(fixed) { _, fixed in fixed }
+    }
+    /// The shares Heirloom itself needs: disk folder → share name.
+    static let fixed = ["Family": "Family", "Family/搬家中转": "搬家中转", "Photos": "Photos"]
+    static var fixedShareNames: Set<String> { Set(fixed.values) }
+    /// Shares the owner added in 连接设置, each a top-level folder shared under its own name.
+    static var extraShareNames: [String] {
+        ((UserDefaults.standard.dictionary(forKey: "extraShares") as? [String: String]) ?? [:]).keys.sorted()
+    }
+    static func setExtraShares(_ names: [String]) {
+        let clean = names.filter { !$0.isEmpty && !fixedShareNames.contains($0) }
+        UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: clean.map { ($0, $0) }), forKey: "extraShares")
     }
 
     static func share(for path: String, shares: [String: String] = defaults) -> (share: String, rest: String)? {

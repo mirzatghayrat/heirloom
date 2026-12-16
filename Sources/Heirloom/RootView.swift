@@ -37,9 +37,10 @@ struct RootView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 10) {
                             Button("再试一次") { model.refresh() }.buttonStyle(PillButton(theme: theme, filled: true))
-                            Button("重新配对") { model.unpair() }.buttonStyle(PillButton(theme: theme, filled: false))
+                            Button("连接设置…") { model.connectionSettingsOpen = true }.buttonStyle(PillButton(theme: theme, filled: false))
                         }
                         .padding(.top, 6)
+                        TailscaleButton(model: model)
                     }
                     .frame(width: 420, alignment: .leading)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -76,6 +77,7 @@ struct RootView: View {
                 }
             }
         }
+        .sheet(isPresented: $model.connectionSettingsOpen) { ConnectionSettings(model: model) }
         .overlay(alignment: .bottom) {
             if let notice = model.notice {
                 Text(notice).font(.system(size: 12.5, weight: .medium))

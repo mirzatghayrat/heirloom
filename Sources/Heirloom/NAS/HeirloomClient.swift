@@ -28,7 +28,7 @@ enum HeirloomError: Error, Equatable, Sendable {
     var detail: String {
         switch self {
         case .notPaired: "粘贴 Mac mini 上的配对码就能开始。"
-        case .offline: "可能是 Mac mini 关机了、不在家里的网络，或者地址填错了。Heirloom 会自动重试。"
+        case .offline: "可能是 Mac mini 关机了，或者这台 Mac 不在家里的网络。不在家时，先打开这台 Mac 上的 Tailscale。Heirloom 会自动重试。"
         case .unauthorized: "Mac mini 不认这个配对码。请重新粘贴一次。"
         case .notReady: "Mac mini 每 30 分钟数一遍硬盘，第一遍还没数完。稍等一会儿。"
         case .immichKeyMissing: "Mac mini 上还没配 Immich 的只读钥匙，所以照片这一页暂时看不了。"
@@ -43,8 +43,17 @@ enum HeirloomError: Error, Equatable, Sendable {
 struct HeirloomClient: Sendable {
     let pairing: Pairing
 
-    private static let session: URLSession = {
+    /// The Mac mini is always reached directly. A proxy set on this Mac (a VPN tool, say)
+    /// usually skips home addresses but not Tailscale's, and answers 502 for them.
+    static func direct() -> URLSessionConfiguration {
         let c = URLSessionConfiguration.ephemeral
+        // An empty dictionary means "no proxy"; switching the keys off one by one does not.
+        c.connectionProxyDictionary = [:]
+        return c
+    }
+
+    private static let session: URLSession = {
+        let c = direct()
         c.timeoutIntervalForRequest = 8
         c.timeoutIntervalForResource = 30
         c.waitsForConnectivity = false
@@ -53,7 +62,7 @@ struct HeirloomClient: Sendable {
 
     /// For requests the Mac mini needs a while to answer (hashing big files).
     private static let slowSession: URLSession = {
-        let c = URLSessionConfiguration.ephemeral
+        let c = direct()
         c.timeoutIntervalForRequest = 150
         c.timeoutIntervalForResource = 150
         return URLSession(configuration: c)
@@ -67,6 +76,24 @@ struct HeirloomClient: Sendable {
 
     func data(_ path: String, auth: Bool = true, slow: Bool = false, body: Data? = nil) async throws -> Data {
         if pairing.isDemo { return try Self.demoData(path) }
+        // Set, not toggled: requests failing at the same moment must agree on the result.
+        let wasRemote = Route.usesRemote
+        do {
+            return try await send(path, auth: auth, slow: slow, body: body)
+        } catch HeirloomError.offline where pairing.remoteBaseURL != nil {
+            // The address in use does not answer: try the other one (home ↔ Tailscale) once,
+            // and keep using it if it works.
+            Route.usesRemote = !wasRemote
+            do {
+                return try await send(path, auth: auth, slow: slow, body: body)
+            } catch HeirloomError.offline {
+                Route.usesRemote = wasRemote
+                throw HeirloomError.offline
+            }
+        }
+    }
+
+    private func send(_ path: String, auth: Bool, slow: Bool, body: Data?) async throws -> Data {
         var req = URLRequest(url: try url(path))
         req.httpMethod = body == nil ? "GET" : "POST"
         if let body {

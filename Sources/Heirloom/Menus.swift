@@ -81,11 +81,19 @@ struct SettingsMenu: View {
                 Text(model.isDemo ? "演示数据" : (model.pairing?.baseURL?.host() ?? "未配对"))
                     .font(.system(size: 13)).lineLimit(1)
                 Spacer(minLength: 6)
-                Button("重新配对") {
-                    model.show(menu: nil)
-                    model.unpair()
+                if !model.isDemo {
+                    Button("连接设置…") {
+                        model.show(menu: nil)
+                        model.connectionSettingsOpen = true
+                    }
+                    .buttonStyle(PillButton(theme: theme, filled: false, compact: true))
+                } else {
+                    Button("重新配对") {
+                        model.show(menu: nil)
+                        model.unpair()
+                    }
+                    .buttonStyle(PillButton(theme: theme, filled: false, compact: true))
                 }
-                .buttonStyle(PillButton(theme: theme, filled: false, compact: true))
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             if !model.isDemo {

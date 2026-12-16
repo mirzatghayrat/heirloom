@@ -87,6 +87,7 @@ struct ActivityIcons: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
+                        TailscaleButton(model: model)
                     }
                 }
             }
@@ -96,7 +97,7 @@ struct ActivityIcons: View {
 }
 
 /// A small round icon; a ring around it shows progress. Pointing at it opens a card.
-private struct HoverIcon<Detail: View>: View {
+struct HoverIcon<Detail: View>: View {
     let theme: Theme
     let symbol: String
     let tint: Color
@@ -170,6 +171,31 @@ extension MovingRow {
     }
 }
 
+/// "用 Tailscale 连回家": shown while the Mac mini cannot be reached and Tailscale is installed.
+struct TailscaleButton: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        if model.canUseTailscale {
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    model.reachHomeThroughTailscale(switchAccount: true)
+                } label: {
+                    Label(model.tailscaleWorking ? "正在通过 Tailscale 连接…" : "用 Tailscale 连回家",
+                          systemImage: "point.3.connected.trianglepath.dotted")
+                }
+                .buttonStyle(PillButton(theme: model.theme, filled: true))
+                .disabled(model.tailscaleWorking)
+                .help("把这台 Mac 的 Tailscale 切到家里的账号并连上。之后要换回别的账号，在 Tailscale 里切换。")
+                if let note = model.tailscaleNote {
+                    Text(note).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}
+
 /// The menu bar: one calm line when all is well, the things worth a look when not, and the
 /// copies still moving in.
 struct MenuBarContent: View {
@@ -215,18 +241,26 @@ struct MenuBarContent: View {
                 }
                 if model.transfers.isRunning {
                     Divider()
-                    Text(model.transfers.phase).font(.system(size: 12)).lineLimit(1)
+                    HStack {
+                        Text(model.transfers.phase).font(.system(size: 12)).lineLimit(1)
+                        Spacer()
+                        Text("\(Format.size(UInt64(max(0, model.transfers.doneBytes)))) / \(Format.size(UInt64(max(0, model.transfers.totalBytes))))")
+                            .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary)
+                    }
                     ProgressView(value: model.transfers.progress)
+                    Text("关掉窗口也会继续传。合上盖子会暂停。").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
             Divider()
             HStack {
                 Button("打开 Heirloom") {
+                    NSApp.setActivationPolicy(.regular)
                     openWindow(id: "main")
                     NSApp.activate()
                 }
                 Spacer()
                 Button("现在清点") { model.countNow() }.disabled(model.scan != nil || model.counting)
+                Button("退出") { NSApp.terminate(nil) }
             }
         }
         .padding(14)

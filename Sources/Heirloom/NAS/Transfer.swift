@@ -32,7 +32,10 @@ import Foundation
 
     private func drain(client: HeirloomClient, mounts: Mounts) async {
         isRunning = true
-        defer { isRunning = false; phase = "" }
+        // Keep the Mac from dozing off mid-copy (closing the lid still sleeps it).
+        let awake = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleSystemSleepDisabled], reason: "Copying files to the Mac mini")
+        defer { isRunning = false; phase = ""; ProcessInfo.processInfo.endActivity(awake) }
         while !waiting.isEmpty {
             let urls = waiting.removeFirst()
             await run(urls, client: client, mounts: mounts)

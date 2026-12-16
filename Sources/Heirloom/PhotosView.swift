@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WebKit
+import Network
 
 /// The photo library, inside the window: Immich's own pages, with everything it can do
 /// (timeline, people, albums, search, sharing, uploading by dragging photos in). The page
@@ -32,6 +33,12 @@ final class ImmichWebView: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
     override init() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        // Go to the Mac mini directly, as HeirloomClient does: a proxy set on this Mac answers
+        // 502 for Tailscale names. WebKit has no "no proxy" switch; a proxy that matches no
+        // address does the same, since any proxy list given here replaces the system's.
+        var none = ProxyConfiguration(socksv5Proxy: NWEndpoint.hostPort(host: "127.0.0.1", port: 9))
+        none.matchDomains = ["heirloom.invalid"]
+        configuration.websiteDataStore.proxyConfigurations = [none]
 
         view = WKWebView(frame: .zero, configuration: configuration)
         super.init()

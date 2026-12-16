@@ -67,6 +67,10 @@ struct RemoteTree: Sendable {
 
 extension HeirloomClient {
     func tree(minBytes: UInt64) async throws -> JSON {
+        // The tree may take minutes, so it waits long; first make sure the Mac mini answers
+        // at all, within seconds. Away from home a ".local" name never resolves, and this is
+        // also where the app switches to the Tailscale address.
+        _ = try await data("/api/v1/health")
         do {
             return try await json("/api/v1/tree?min_bytes=\(minBytes)", slow: true)
         } catch HeirloomError.server(404, _) {

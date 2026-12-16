@@ -341,3 +341,44 @@ private let sampleRows: [[Any]] = [
     #expect(s.nextIndexAt == Date(timeIntervalSince1970: 1_797_363_000))
     #expect(s.indexRunning)
 }
+
+@Test func awayFromHomeTheOutsideAddressIsUsed() throws {
+    // A pairing saved before the outside address existed still reads.
+    let old = try JSONDecoder().decode(Pairing.self, from: Data(#"{"serverURL":"home.local:8091","token":"t"}"#.utf8))
+    #expect(old.remoteURL == nil)
+    var p = old
+    p.remoteURL = "box.example.ts.net:8091"
+    defer { Route.usesRemote = false }
+    Route.usesRemote = false
+    #expect(p.baseURL?.host() == "home.local")
+    Route.usesRemote = true
+    #expect(p.baseURL?.host() == "box.example.ts.net")
+    #expect(old.baseURL?.host() == "home.local")   // no outside address: stays home
+}
+
+@Test func tailscaleAccountsAndDevicesAreRead() {
+    let list = """
+    ID    Tailnet                  Account
+    54ed  work.example             someone@work.example
+    0b31  home@example.com         home@example.com*
+    """
+    let accounts = TailscaleLink.parseAccounts(list)
+    #expect(accounts.map(\.id) == ["54ed", "0b31"])
+    #expect(accounts.map(\.active) == [false, true])
+    #expect(accounts[1].tailnet == "home@example.com")
+
+    let status = #"{"BackendState":"Running","CurrentTailnet":{"Name":"home@example.com"},"Peer":{"a":{"Online":true,"DNSName":"box.home.ts.net.","TailscaleIPs":["100.64.0.2"]},"b":{"Online":false,"DNSName":"old.home.ts.net.","TailscaleIPs":["100.64.0.3"]}}}"#
+    let state = TailscaleLink.parseState(Data(status.utf8))
+    #expect(state.running)
+    #expect(state.tailnet == "home@example.com")
+    #expect(state.peers == ["box.home.ts.net"])
+}
+
+@Test func addedSharedFoldersNeverReplaceTheOnesHeirloomNeeds() {
+    let before = UserDefaults.standard.dictionary(forKey: "extraShares")
+    defer { UserDefaults.standard.set(before, forKey: "extraShares") }
+    ShareMap.setExtraShares(["Arslan", "Family", "", "Media"])
+    #expect(ShareMap.extraShareNames == ["Arslan", "Media"])
+    #expect(ShareMap.defaults["Family/搬家中转"] == "搬家中转")
+    #expect(ShareMap.defaults["Media"] == "Media")
+}
