@@ -1,40 +1,77 @@
 # Heirloom
 
-A native macOS app for a family's home storage: a Mac mini with a big disk
-that holds everyone's files and photos. Heirloom shows what is on the disk
-as a map you can open folder by folder, keeps the photo library (Immich) in
-the same window, and gives new arrivals a place to be sorted.
+**Your personal AI NAS, on a Mac mini.**
 
-![The map of a made-up disk](docs/map.png)
+Heirloom turns a Mac mini and one big disk into a NAS for your family:
+photos, films and files in one place at home, with an AI butler that keeps
+them in order. One Mac app sets the Mac mini up, shows you everything on the
+disk, and puts new files where they belong, asking you when it isn't sure.
+No account and no cloud of ours: your files stay on your disk.
+
+[![A one-minute tour of Heirloom](docs/tour-poster.jpg)](https://github.com/mirzatghayrat/heirloom/releases/latest/download/heirloom-tour.mp4)
+
+*A one-minute tour, recorded in the app's demo mode: every name and file in it is made up.*
+
+## Download
+
+Get the zip from the
+[latest release](https://github.com/mirzatghayrat/heirloom/releases/latest),
+unzip it and drag Heirloom to Applications. It is signed and notarized by
+Apple, needs macOS 15 or later on an Apple silicon Mac, and updates itself.
+
+To look around a made-up disk without a Mac mini, open Terminal and run
+`open -a Heirloom --args -HeirloomDemo YES`.
+
+**Early preview.** The background service that counts the disk and serves
+the app does not ship inside Heirloom yet; it is the next thing to land.
+Until then Heirloom connects to a Mac mini that already runs it, or shows the
+demo. Setting up a new Mac mini from the app alone comes with that service.
 
 ## What it does
 
-- **Map of the disk.** Bubbles for the top two levels, a flow layout deeper
-  down. Hover or click opens one level at a time; the side list shows the
-  same folders by size.
-- **Photos.** The family's Immich library opens edge to edge inside the
-  window, with a back button to the map.
-- **Drop-off.** Drag files from any Mac onto the app; they land in a
-  Drop-off folder on the disk. A Drop-off page sorts them by kind, flags
-  files the disk already has, suggests where things usually go, and moves
-  them. A move never replaces a file that is already there, and it can be
-  undone. Duplicates go to the Mac mini's Trash, never deleted outright.
-- **Disk health.** Temperature and SMART counters next to the disk name,
-  always visible.
-- **Moving in.** Progress of copies still arriving from old disks and cloud
-  storage.
+![The disk as a map](docs/disk.png)
+
+- **See where the space went.** The whole disk as one map: every folder is a
+  shape the size of what it holds. Open one to see inside, or switch to kinds
+  to see how much is films, photos or backups. Disk temperature and health
+  sit next to its name.
+
+![Photos by day](docs/photos.png)
+
+- **Photos and films, from any Mac at home.** The family photo library
+  (Immich) runs on the Mac mini and phones send new photos to it by
+  themselves; Heirloom shows it by day and year. Films, series and courses
+  become one shelf, and files a Mac can't play are converted on the Mac mini.
+
+![The AI butler asks about one file](docs/butler.png)
+
+- **An AI butler puts new files away.** Drag files from any Mac onto the
+  window and they land in Drop-off. The butler sorts them the way you
+  usually do and asks about the ones it isn't sure of. Ask it for something,
+  like "find invoices", and it shows you where each one is. Every move can
+  be undone; nothing is deleted, only moved to the Trash. It uses the AI you
+  pick (a cloud model with your own key, or one running on your Mac) and
+  sends names, counts and sizes, never the files.
+
+![Setting up the Mac mini](docs/host.png)
+
+- **One app runs the Mac mini.** Open Heirloom on the Mac mini and it becomes
+  the home host: it checks the disk, sets up the background service, the
+  film converter and the photo library, and turns on file sharing. The few
+  steps macOS keeps for you are one button each. Backups & Services shows
+  what would survive if the disk failed.
 - **Menu bar.** One line when all is well, the list of things to look at
   when not.
 
-The interface is in English and Simplified Chinese (Settings › Language).
+The interface is in English and Simplified Chinese (the gear menu, Language).
 
 ## How it fits together
 
 The app talks to a small HTTP service on the Mac mini (port 8091) that
 counts the disk once a day, reports status and serves the endpoints below.
-**That service is not part of this repository.** The app is useful to read
-if you want to build something similar; to run it against real data you need
-a service that answers the same API.
+**That service is not in this repository yet** (see Early preview above);
+the app carries everything else it needs on the Mac mini: Python, FFmpeg,
+ExifTool and smartctl (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 Files are opened, previewed and moved over the Mac mini's SMB shares (or
 straight from the attached disk when the app runs on the Mac mini itself).
