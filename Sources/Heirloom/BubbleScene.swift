@@ -1,4 +1,5 @@
 import MapLayout
+import ScanCore
 import SwiftUI
 
 /// One bubble of the bubble view.
@@ -115,7 +116,8 @@ struct BubbleScene: Sendable {
             }
             guard let cell = add(item, key: catalog.key(of: item, in: focusKey), level: 1, parent: nil, raw: raw, tone: tone) else { continue }
             scene.top.append(cell)
-            if item.kind == .folder { subdivide(cell, level: 2) }
+            // A kind is one plain shape: what is inside it are the same folders again.
+            if item.kind == .folder, !(catalog.byKind && focus == FileTree.root) { subdivide(cell, level: 2) }
         }
         return scene
     }

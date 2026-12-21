@@ -27,8 +27,8 @@ nonisolated enum FileOutcome: Equatable, Sendable {
 
 nonisolated enum Verify {
     static func outcome(localHash: String, remoteHash: String?) -> FileOutcome {
-        guard let r = remoteHash else { return .failed("Mac mini 上读不到拷过去的文件") }
-        return r.lowercased() == localHash.lowercased() ? .verified : .failed("拷过去的文件和原件不一致")
+        guard let r = remoteHash else { return .failed(String(localized: "Mac mini 上读不到拷过去的文件")) }
+        return r.lowercased() == localHash.lowercased() ? .verified : .failed(String(localized: "拷过去的文件和原件不一致"))
     }
 }
 
@@ -48,15 +48,15 @@ nonisolated struct BatchReport: Sendable {
 
     var text: String {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        var lines = ["Heirloom Drop-off 报告 \(f.string(from: started))",
-                     "共 \(files.count) 个文件，失败 \(failures.count) 个。",
-                     safeToDeleteOriginals ? "全部核对通过，可以删除原件。" : "有文件没通过核对，先不要删除这些原件。", ""]
+        var lines = [String(localized: "Heirloom Drop-off 报告 \(f.string(from: started))"),
+                     String(localized: "共 \(files.count) 个文件，失败 \(failures.count) 个。"),
+                     safeToDeleteOriginals ? String(localized: "全部核对通过，可以删除原件。") : String(localized: "有文件没通过核对，先不要删除这些原件。"), ""]
         for r in files {
             let tag: String
             switch r.outcome {
-            case .verified: tag = "已核对"
-            case .alreadyThere: tag = "盘上已有相同文件"
-            case .failed(let why): tag = "失败：\(why)"
+            case .verified: tag = String(localized: "已核对")
+            case .alreadyThere: tag = String(localized: "盘上已有相同文件")
+            case .failed(let why): tag = String(localized: "失败：\(why)")
             }
             lines.append("[\(tag)] \(r.local.path(percentEncoded: false)) → \(r.remote)")
         }

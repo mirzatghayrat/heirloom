@@ -20,9 +20,17 @@ struct HeirloomApp: App {
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button("设置…") { model.show(menu: .settings) }.keyboardShortcut(",", modifiers: .command)
+                Button("管家设置…") { model.openButlerSettings() }
+            }
+            CommandGroup(after: .appInfo) {
+                Button("检查更新…") { Updates.checkNow() }
             }
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .toolbar) {
+                ForEach(AppModel.Page.allCases, id: \.self) { page in
+                    Button(page.title) { model.turn(to: page) }.keyboardShortcut(KeyEquivalent(Character("\(page.rawValue + 1)")), modifiers: .command)
+                }
+                Divider()
                 Button("回到上一层") { model.goUp() }.keyboardShortcut(.upArrow, modifiers: .command)
                 Button("现在清点") { model.countNow() }.keyboardShortcut("r", modifiers: .command)
                 Button("Drop-off") { model.openDropOffPage() }.keyboardShortcut("d", modifiers: [.command, .shift])
@@ -51,6 +59,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Needed when the binary is run outside its bundle during development.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        MainActor.assumeIsolated {
+            HostAgent().restartAfterUpdate()
+            Updates.start()
+        }
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
             guard let closing = note.object as? NSWindow, closing.identifier?.rawValue.hasPrefix("main") == true else { return }
             DispatchQueue.main.async {

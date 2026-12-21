@@ -2,6 +2,10 @@ import Foundation
 
 /// How sizes, counts and times are written throughout the app.
 enum Format {
+    /// Joins parts of one sentence: "，" in Chinese, ", " in English.
+    static let comma = String(localized: "，")
+    /// Joins the items of a list: "、" in Chinese, ", " in English.
+    static let listComma = String(localized: "、")
     /// "274 GB", "44.8 GB", "512 MB": three significant digits at most, decimal units like the Finder.
     static func size(_ bytes: UInt64) -> String {
         let parts = sizeParts(bytes)
@@ -30,6 +34,20 @@ enum Format {
 
     static func count(_ value: Int) -> String {
         value.formatted(.number.grouping(.automatic))
+    }
+
+    /// "12月18日", "2018年7月3日" or "12月14日至16日", in the app's language; with the year when it is not this one.
+    static func days(_ first: PhotoDay, _ last: PhotoDay) -> String {
+        if last.year == PhotoDay.unknownYear { return String(localized: "没有日期") }
+        let formatter = DateIntervalFormatter()
+        formatter.locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "zh-Hans")
+        formatter.dateTemplate = first.year == PhotoDay.today.year ? "MMMd" : "yMMMd"
+        return formatter.string(from: first.date, to: last.date)
+    }
+
+    /// "0:32", "1:04:09".
+    static func clock(_ s: Int) -> String {
+        s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
 
     static func percent(_ fraction: Double) -> String {

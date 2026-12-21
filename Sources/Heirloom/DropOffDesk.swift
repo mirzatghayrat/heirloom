@@ -259,9 +259,9 @@ final class DropOffDesk: ObservableObject {
                 selection.subtract(moved)
                 var text = moved.isEmpty ? "" : String(localized: "\(moved.count) 样已经移到 \(Self.title(of: target))。")
                 if !plan.blocked.isEmpty {
-                    text += String(localized: " 那里已经有同名的，没有移动：\(plan.blocked.joined(separator: "、"))。")
+                    text += String(localized: " 那里已经有同名的，没有移动：\(plan.blocked.joined(separator: Format.listComma))。")
                 }
-                if !failed.isEmpty { text += String(localized: " 没能移动：\(failed.joined(separator: "、"))。") }
+                if !failed.isEmpty { text += String(localized: " 没能移动：\(failed.joined(separator: Format.listComma))。") }
                 model.flash(text.trimmingCharacters(in: .whitespaces))
                 load()
             } catch let e as MountError {
@@ -319,7 +319,7 @@ final class DropOffDesk: ObservableObject {
                 }
                 var text = done > 0 ? String(localized: "\(done) 样已经放进 Mac mini 的废纸篓，需要时可以在那里放回。") : ""
                 if !failed.isEmpty {
-                    text += String(localized: " 没能放进去：\(failed.map { ($0 as NSString).lastPathComponent }.joined(separator: "、"))。")
+                    text += String(localized: " 没能放进去：\(failed.map { ($0 as NSString).lastPathComponent }.joined(separator: Format.listComma))。")
                 }
                 model.flash(text)
                 selection.subtract(names)

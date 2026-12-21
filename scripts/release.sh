@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Builds the release for GitHub: signed with a Developer ID, notarized by Apple and stapled.
-# Writes build/release/Heirloom-VERSION.zip and its .sha256, and prints the zip's path last.
+# Writes build/release/Heirloom-VERSION.zip, its .sha256 and the signed update feed
+# appcast.xml, and prints the zip's path last.
 #
 #   scripts/release.sh
 #
@@ -49,6 +50,18 @@ ZIP="$OUT/Heirloom-$VERSION.zip"
 rm -f "$ZIP" "$ZIP.sha256"
 ditto -c -k --keepParent "$APP" "$ZIP"
 (cd "$OUT" && shasum -a 256 "${ZIP:t}" > "${ZIP:t}.sha256")
+
+# The update feed: the zip signed with the update key (its private half is only in this
+# Mac's keychain, account "heirloom"), then the feed itself signed too.
+BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"
+SIGN_UPDATE="$ROOT/.build/artifacts/sparkle/Sparkle/bin/sign_update"
+REPO="$(git -C "$ROOT" remote get-url origin | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')"
+SIGNED="$("$SIGN_UPDATE" --account heirloom "$ZIP")"
+"$SIGN_UPDATE" --account heirloom --verify "$ZIP" "$(sed -E 's/.*edSignature="([^"]+)".*/\1/' <<< "$SIGNED")"
+zsh "$ROOT/scripts/appcast.sh" "$VERSION" "$BUILD" \
+    "https://github.com/$REPO/releases/download/v$VERSION/${ZIP:t}" "$SIGNED" > "$OUT/appcast.xml"
+"$SIGN_UPDATE" --account heirloom --disable-signing-warning "$OUT/appcast.xml"
+echo "Upload ${ZIP:t} and appcast.xml to the release v$VERSION." >&2
 _heirloom_remove_staged_app
 cat "$ZIP.sha256"
 echo "$ZIP"

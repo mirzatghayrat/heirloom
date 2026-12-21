@@ -18,10 +18,11 @@ struct SidePanel: View {
                     folderHeader
                 } else if catalog.volume != nil {
                     diskHeader
+                    if model.canShowKinds { KindSwitch(model: model).padding(.top, 20) }
                 } else {
                     scannedFolderHeader
                 }
-                Spacer().frame(height: 26)
+                Spacer().frame(height: atTop && model.canShowKinds ? 14 : 26)
                 GeometryReader { geometry in
                     if model.showsPhotos {
                         Text("拖照片或视频到右边，就会放进照片库。手机上的 Immich 也会自动备份到这里。")
@@ -32,6 +33,7 @@ struct SidePanel: View {
                         SelectedFile(model: model)
                     } else {
                         list(catalog.items(in: model.focus), rows: Int(geometry.size.height / ItemRow.height))
+                            .id(catalog.byKind).transition(.opacity)
                     }
                 }
             }
@@ -54,7 +56,7 @@ struct SidePanel: View {
     /// While the first scan runs: how far it has got.
     @ViewBuilder private var scanLine: some View {
         if let scan = model.scan, scan.isFirst {
-            Text("正在扫描 · 已经看过 \(Format.count(Int(scan.entries))) 项")
+            Text(String(localized: "正在扫描 · 已经看过 \(Format.count(Int(scan.entries))) 项"))
                 .font(.system(size: 12)).monospacedDigit()
                 .foregroundStyle(theme.secondaryText.color)
                 .padding(.top, 6)
@@ -65,8 +67,9 @@ struct SidePanel: View {
     /// the three figures under it.
     private var diskHeader: some View {
         let files = catalog.tree.nodes[FileTree.root].size
-        let staging = catalog.tree.index(ofPath: RemoteTree.treePath(forServerPath: Paths.staging))
-            .map { catalog.tree.nodes[$0].size } ?? 0
+        let folders = model.folderCatalog ?? catalog
+        let staging = folders.tree.index(ofPath: RemoteTree.treePath(forServerPath: Paths.staging))
+            .map { folders.tree.nodes[$0].size } ?? 0
         let hidden = catalog.hiddenBytes
         let free = catalog.volume?.availableBytes ?? 0
         let solid = theme.tones[2].color
@@ -126,10 +129,10 @@ struct SidePanel: View {
             Text(crumbs.last?.name ?? "")
                 .font(.system(size: 24, weight: .semibold)).lineLimit(2)
                 .padding(.top, 8)
-            if crumbs.count == 2, crumbs[1].name == "照片", model.immichURL != nil {
-                // 照片 shows the photo library; its folders are Immich's own storage.
+            if !catalog.byKind, crumbs.count == 2, crumbs[1].name == RemoteTree.photosName, model.immichURL != nil || model.photos.ready {
+                // 照片 shows photos; its folders are Immich's own storage.
                 Button { model.photosAsFolders.toggle() } label: {
-                    Label(model.photosAsFolders ? "在 Immich 看照片" : "看存放文件夹",
+                    Label(!model.photosAsFolders ? "看存放文件夹" : model.photos.ready ? "看照片" : "在 Immich 看照片",
                           systemImage: model.photosAsFolders ? "photo.on.rectangle.angled" : "folder")
                 }
                     .buttonStyle(PillButton(theme: theme, filled: false, compact: true))
@@ -206,7 +209,7 @@ private struct ItemRow: View {
             RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(swatch).frame(width: 11, height: 11)
             Text(item.title).font(.system(size: 13.5)).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
-            if hovering, item.isEntry, model.canNavigate {
+            if hovering, model.isPlace(item), model.canNavigate {
                 Button { model.reveal(item) } label: { Image(systemName: "magnifyingglass") }
                     .help("在访达中显示")
             }
@@ -222,6 +225,34 @@ private struct ItemRow: View {
             model.listHover(inside ? item : nil)
         }
         .onTapGesture { model.open(item) }
+    }
+}
+
+/// The whole disk by folder or by kind of file.
+private struct KindSwitch: View {
+    @ObservedObject var model: AppModel
+    @Namespace private var pill
+
+    var body: some View {
+        let theme = model.theme
+        HStack(spacing: 0) {
+            choice("按文件夹", kinds: false)
+            choice("按类型", kinds: true)
+        }
+        .padding(3)
+        .background(theme.line.color.opacity(0.08), in: Capsule())
+    }
+
+    private func choice(_ title: LocalizedStringKey, kinds: Bool) -> some View {
+        let theme = model.theme, on = model.byKind == kinds
+        return Button { model.show(byKind: kinds) } label: {
+            Text(title).font(.system(size: 12.5, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? theme.ink(on: theme.accent).color : theme.text.color)
+                .frame(maxWidth: .infinity).padding(.vertical, 7)
+                .background { if on { Capsule().fill(theme.accent.color).matchedGeometryEffect(id: "on", in: pill) } }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -265,7 +296,7 @@ struct UsageBar: View {
             let used = max(3, min(width - 6, width * share))
             HStack(spacing: 2) {
                 Capsule().fill(fill).frame(width: used)
-                Capsule().strokeBorder(outline, lineWidth: 1)
+                Capsule(style: .circular).strokeBorder(outline, lineWidth: 1)
             }
         }
         .frame(height: 5)

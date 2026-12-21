@@ -3,10 +3,10 @@ import SwiftUI
 import WebKit
 import Network
 
-/// The photo library, inside the window: Immich's own pages, with everything it can do
+/// Immich inside the window: its own pages, with everything it can do
 /// (timeline, people, albums, search, sharing, uploading by dragging photos in). The page
 /// is kept alive between visits, so coming back to 照片 is instant and in the same place.
-struct PhotosView: View {
+struct ImmichPage: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
@@ -53,6 +53,12 @@ final class ImmichWebView: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
         guard loaded?.host() != url.host() || view.url == nil else { return }
         loaded = url
         view.load(URLRequest(url: url))
+    }
+
+    /// Opens one photo there.
+    func show(_ photo: LibraryPhoto, at library: URL) {
+        loaded = library
+        view.load(URLRequest(url: library.appending(path: "photos/\(photo.id)")))
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

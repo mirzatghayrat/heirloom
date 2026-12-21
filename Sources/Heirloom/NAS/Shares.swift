@@ -48,10 +48,10 @@ nonisolated enum MountError: Error, Equatable {
 
     var message: String {
         switch self {
-        case .noShare(let p): "Mac mini 没有共享「\(p)」所在的文件夹。请在 Mac mini 的「系统设置 → 通用 → 共享 → 文件共享」里加上它。"
+        case .noShare(let p): String(localized: "Mac mini 没有共享「\(p)」所在的文件夹。请在 Mac mini 的「系统设置 → 通用 → 共享 → 文件共享」里加上它。")
         case .failed(let s, let code): code == Int32(ECANCELED) || code == -128
-            ? "没有登录 Mac mini 的共享「\(s)」。"
-            : "连不上 Mac mini 的共享「\(s)」（错误 \(code)）。"
+            ? String(localized: "没有登录 Mac mini 的共享「\(s)」。")
+            : String(localized: "连不上 Mac mini 的共享「\(s)」（错误 \(code)）。")
         }
     }
 }
@@ -79,12 +79,10 @@ final class Mounts {
 
     /// The attached disk that holds the family's folders: the one with Family/搬家中转 at its top.
     nonisolated static func attachedDisk() -> URL? {
-        let keys: [URLResourceKey] = [.volumeIsLocalKey]
-        for v in FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? [] {
-            guard (try? v.resourceValues(forKeys: Set(keys)).volumeIsLocal) == true else { continue }
+        for v in Volume.all() where v.local {
             var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: v.appending(path: Paths.staging).path, isDirectory: &isDir), isDir.boolValue {
-                return v
+            if FileManager.default.fileExists(atPath: v.point.appending(path: Paths.staging).path, isDirectory: &isDir), isDir.boolValue {
+                return v.point
             }
         }
         return nil
@@ -127,14 +125,89 @@ final class Mounts {
         }.value
     }
 
+    /// A share of this Mac mini that is connected and answering. Read from the list of mounts
+    /// macOS keeps, without touching any of them: a share that stopped answering (after sleep, or
+    /// a second copy macOS made of the same share) used to freeze the whole window here.
     nonisolated static func existingMount(host: String, share: String) -> URL? {
-        let keys: [URLResourceKey] = [.volumeURLForRemountingKey]
-        for v in FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? [] {
-            guard let r = try? v.resourceValues(forKeys: Set(keys)).volumeURLForRemounting,
-                  r.scheme == "smb", r.host?.lowercased() == host.lowercased() else { continue }
-            let s = r.path.removingPercentEncoding.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
-            if s == share { return v }
+        let want = Volume.bare(host)
+        return Volume.all()
+            .filter { $0.share == share && Volume.bare($0.host ?? "") == want && !Volume.isStuck($0.point) }
+            .sorted { $0.point.path.count < $1.point.path.count }
+            .first?.point
+    }
+}
+
+/// One mounted volume as the kernel lists it, read without waiting on the volume itself.
+nonisolated struct Volume: Equatable {
+    let point: URL
+    let local: Bool
+    /// For a share: the server and the share name, as it was connected.
+    let host: String?
+    let share: String?
+
+    static func all() -> [Volume] {
+        let count = getfsstat(nil, 0, MNT_NOWAIT)
+        guard count > 0 else { return [] }
+        let room = Int(count) + 4
+        let list = UnsafeMutablePointer<statfs>.allocate(capacity: room)
+        defer { list.deallocate() }
+        let got = getfsstat(list, Int32(room * MemoryLayout<statfs>.stride), MNT_NOWAIT)
+        guard got > 0 else { return [] }
+        return UnsafeBufferPointer(start: list, count: Int(min(got, Int32(room)))).map { fs in
+            var fs = fs
+            let type = withUnsafeBytes(of: &fs.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            let on = withUnsafeBytes(of: &fs.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            let from = withUnsafeBytes(of: &fs.f_mntfromname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            let remote = type == "smbfs" ? share(from) : nil
+            return Volume(point: URL(filePath: on, directoryHint: .isDirectory), local: fs.f_flags & UInt32(MNT_LOCAL) != 0,
+                          host: remote?.host, share: remote?.share)
         }
-        return nil
+    }
+
+    /// "//user@host/share" → host and share, the share name decoded.
+    static func share(_ from: String) -> (host: String, share: String)? {
+        guard from.hasPrefix("//") else { return nil }
+        let rest = from.dropFirst(2)
+        guard let slash = rest.firstIndex(of: "/") else { return nil }
+        let authority = rest[..<slash]
+        let host = authority.split(separator: "@").last.map(String.init) ?? ""
+        let name = String(rest[rest.index(after: slash)...]).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !host.isEmpty, !name.isEmpty else { return nil }
+        return (host, name.removingPercentEncoding ?? name)
+    }
+
+    static func bare(_ host: String) -> String { host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+
+    // MARK: Shares that stopped answering
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var stuck: Set<String> = []
+
+    static func isStuck(_ point: URL) -> Bool { lock.withLock { stuck.contains(point.path) } }
+
+    /// Whether a file on a share answers within `seconds`. One that does not is left alone from
+    /// then on; the thread that asked stays with it until macOS gives up on the share.
+    static func answers(_ url: URL, within seconds: Double = 2) async -> Bool {
+        let point = all().filter { !$0.local && url.path.hasPrefix($0.point.path) }.max { $0.point.path.count < $1.point.path.count }?.point
+        let gate = Gate()
+        let answered: Bool = await withCheckedContinuation { done in
+            Thread.detachNewThread {
+                let ok = FileManager.default.isReadableFile(atPath: url.path)
+                if gate.first() { done.resume(returning: ok) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+                if gate.first() {
+                    if let point { _ = lock.withLock { stuck.insert(point.path) } }
+                    done.resume(returning: false)
+                }
+            }
+        }
+        return answered
+    }
+
+    private final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func first() -> Bool { lock.withLock { defer { done = true }; return !done } }
     }
 }

@@ -23,7 +23,7 @@ struct Issue: Identifiable, Equatable {
         if let s = status {
             if !s.servicesDown.isEmpty {
                 out.append(Issue(id: "services-down", title: String(localized: "有 \(s.servicesDown.count) 个服务停了"),
-                                 detail: s.servicesDown.joined(separator: "、"), tone: .warn))
+                                 detail: s.servicesDown.joined(separator: Format.listComma), tone: .warn))
             }
             if let last = s.lastUpload, Date.now.timeIntervalSince(last) > 3 * 86400 {
                 let days = Int(Date.now.timeIntervalSince(last) / 86400)
@@ -40,9 +40,31 @@ struct Issue: Identifiable, Equatable {
 }
 
 extension MigrationSource {
-    /// Still coming in: worth a progress bar.
-    /// Only what is arriving right now: a source that has finished copying is not "moving in".
-    var isMoving: Bool { state == .downloading }
+    /// Only what is arriving right now. The state is written by hand on the Mac mini, so it alone
+    /// does not count: the measured speed has to say the same.
+    var isMoving: Bool { state == .downloading && (rate ?? 0) > 0 }
+}
+
+/// Remembers when each copy last grew. The speed is an average over hours and stays above zero
+/// long after the last file, so a copy that stands still must stop counting on its own.
+struct MovingWatch: Equatable {
+    static let patience: TimeInterval = 75 * 60
+    private(set) var seen: [String: [Double]] = [:]
+
+    init(_ stored: [String: [Double]] = [:]) { seen = stored.filter { $0.value.count == 2 } }
+
+    mutating func note(_ sources: [MigrationSource], at now: Date) {
+        for source in sources {
+            guard let bytes = source.bytes, seen[source.id]?[0] != bytes else { continue }
+            seen[source.id] = [bytes, now.timeIntervalSince1970]
+        }
+        seen = seen.filter { id, _ in sources.contains { $0.id == id } }
+    }
+
+    func isMoving(_ source: MigrationSource, at now: Date) -> Bool {
+        guard source.isMoving, let last = seen[source.id]?[1] else { return false }
+        return now.timeIntervalSince1970 - last < Self.patience
+    }
 }
 
 /// Small icons beside the refresh button, only while something is going on: copies moving
@@ -54,7 +76,7 @@ struct ActivityIcons: View {
     var body: some View {
         let theme = model.theme
         let issues = model.issues
-        let moving = (model.migrations?.sources ?? []).filter(\.isMoving)
+        let moving = model.arriving
         HStack(spacing: 6) {
             if !moving.isEmpty {
                 let shares = moving.compactMap(\.progress)
@@ -141,7 +163,7 @@ private struct MovingRow: View {
                 Spacer(minLength: 6)
                 if let progress = source.progress {
                     // A total worked out from the source app's own figure is close, not exact.
-                    Text(source.targetIsEstimate ? "约 \(Format.percent(progress))" : Format.percent(progress))
+                    Text(source.targetIsEstimate ? String(localized: "约 \(Format.percent(progress))") : Format.percent(progress))
                         .font(.system(size: 11.5)).monospacedDigit()
                 }
             }
@@ -204,13 +226,15 @@ struct MenuBarContent: View {
 
     var body: some View {
         let issues = model.issues
+        let checked = model.status != nil || model.isDemo
         VStack(alignment: .leading, spacing: 12) {
             if model.pairing == nil {
                 Text("还没连接 Mac mini").font(.system(size: 14, weight: .semibold))
             } else {
                 HStack(spacing: 8) {
-                    Circle().fill(issues.isEmpty ? Color.green : Color.orange).frame(width: 8, height: 8)
-                    Text(issues.isEmpty ? "一切正常" : "有 \(issues.count) 件事要看看")
+                    Circle().fill(!issues.isEmpty ? Color.orange : checked ? Color.green : Color.gray).frame(width: 8, height: 8)
+                    // Nothing is called fine before the Mac mini has said so.
+                    Text(!issues.isEmpty ? "有 \(issues.count) 件事要看看" : checked ? "一切正常" : "正在问 Mac mini…")
                         .font(.system(size: 14, weight: .semibold))
                     Spacer(minLength: 12)
                     if let disk = model.disks.first {
@@ -224,7 +248,7 @@ struct MenuBarContent: View {
                         Text(issue.detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
-                let moving = (model.migrations?.sources ?? []).filter(\.isMoving)
+                let moving = model.arriving
                 if !moving.isEmpty {
                     Divider()
                     ForEach(moving) { source in
@@ -232,7 +256,9 @@ struct MenuBarContent: View {
                             HStack {
                                 Text(source.name).font(.system(size: 12.5))
                                 Spacer()
-                                if let p = source.progress { Text(Format.percent(p)).monospacedDigit() }
+                                if let p = source.progress {
+                                    Text(source.targetIsEstimate ? String(localized: "约 \(Format.percent(p))") : Format.percent(p)).monospacedDigit()
+                                }
                             }
                             .font(.system(size: 12))
                             if let p = source.progress { ProgressView(value: p) }

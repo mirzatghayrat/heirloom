@@ -86,7 +86,7 @@ struct FilesView: View {
                     .padding(.vertical, 8).padding(.horizontal, 12)
                     .background(theme.line.color.opacity(picked ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .contentShape(Rectangle())
-                    .onTapGesture(count: 2) { model.openFile(item.name) }
+                    .onTapGesture(count: 2) { model.lookInside(item.name) }
                     .onTapGesture { model.selectedFile = item.name }
                     .contextMenu { FileMenu(model: model, name: item.name) }
                 }
@@ -107,25 +107,47 @@ private struct FileMenu: View {
     }
 }
 
-/// One photo or video: its picture when the share is mounted, else the Finder's icon.
 private struct FileTile: View {
     @ObservedObject var model: AppModel
     let folder: String
     let item: BrowseItem
-    @State private var thumbnail: NSImage?
     @State private var hovering = false
 
     var body: some View {
+        TileFace(model: model, folder: folder, item: item, picked: model.selectedFile == item.name, hovering: hovering)
+            .onHover { hovering = $0 }
+            .onTapGesture(count: 2) { model.lookInside(item.name) }
+            .onTapGesture { model.selectedFile = item.name }
+            .contextMenu { FileMenu(model: model, name: item.name) }
+    }
+}
+
+/// One photo or video: its picture when the share is mounted, else the Finder's icon.
+struct TileFace: View {
+    let model: AppModel
+    let folder: String
+    let item: BrowseItem
+    let picked: Bool
+    let hovering: Bool
+    @State private var thumbnail: NSImage?
+
+    /// Pictures already made, so a folder of thousands neither keeps them all nor makes them twice.
+    private static let made: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.totalCostLimit = 200_000_000
+        return cache
+    }()
+
+    var body: some View {
         let theme = model.theme
-        let picked = model.selectedFile == item.name
         VStack(alignment: .leading, spacing: 7) {
-            theme.line.color.opacity(0.08)
+            theme.line.color.opacity(item.isDir ? 0.05 : 0.08)
                 .aspectRatio(4 / 3, contentMode: .fit)
                 .overlay {
                     if let thumbnail {
                         Image(nsImage: thumbnail).resizable().scaledToFill().transition(.opacity)
                     } else {
-                        FileIcon(name: item.name, isDir: item.isDir, size: 56)
+                        FileIcon(name: item.name, isDir: item.isDir, size: item.isDir ? 72 : 56)
                     }
                 }
                 .overlay(alignment: .bottomLeading) {
@@ -139,24 +161,33 @@ private struct FileTile: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(theme.text.color.opacity(picked ? 0.85 : 0), lineWidth: 2))
                 .scaleEffect(hovering ? 1.02 : 1)
-            Text(item.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+            Text(verbatim: item.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
             Text(Format.size(UInt64(max(0, item.bytes)))).font(.system(size: 11.5)).monospacedDigit()
                 .foregroundStyle(theme.secondaryText.color)
         }
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: hovering)
-        .onTapGesture(count: 2) { model.openFile(item.name) }
-        .onTapGesture { model.selectedFile = item.name }
-        .contextMenu { FileMenu(model: model, name: item.name) }
-        .task(id: folder + "/" + item.name) {
-            guard let url = model.mountedURL(Paths.join(folder, item.name)) else { return }
-            let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 240, height: 180),
-                                                       scale: 2, representationTypes: .thumbnail)
-            if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {
-                withAnimation(.easeOut(duration: 0.2)) { thumbnail = rep.nsImage }
-            }
-        }
+        .task(id: folder + "/" + item.name) { await load() }
+        .onDisappear { thumbnail = nil }
+    }
+
+    private func load() async {
+        guard !item.isDir, let url = model.mountedURL(Paths.join(folder, item.name)) else { return }
+        // The date tells a file from an earlier one of the same name.
+        let key = "\(url.path)|\(item.modified?.timeIntervalSince1970 ?? 0)|\(item.bytes)" as NSString
+        if let ready = Self.made.object(forKey: key) { thumbnail = ready; return }
+        // Not for what is only being scrolled past.
+        try? await Task.sleep(for: .milliseconds(90))
+        guard !Task.isCancelled else { return }
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 240, height: 180),
+                                                   scale: 2, representationTypes: .thumbnail)
+        let picture = await withTaskCancellationHandler {
+            try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
+        } onCancel: { QLThumbnailGenerator.shared.cancel(request) }
+        guard let picture, !Task.isCancelled else { return }
+        let image = picture.nsImage
+        Self.made.setObject(image, forKey: key, cost: picture.cgImage.bytesPerRow * picture.cgImage.height)
+        withAnimation(.easeOut(duration: 0.2)) { thumbnail = image }
     }
 }
 

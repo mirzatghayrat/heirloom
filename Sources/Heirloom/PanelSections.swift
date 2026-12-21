@@ -188,8 +188,7 @@ struct FileIcon: View {
 
 
 /// The corner where the map is read again: a button that turns while it works, a bar that
-/// follows the steps, a tick when done. At rest the bar shows how far the Mac mini is into
-/// its half-hour count of the disk.
+/// follows the steps, a tick when done. At rest there is no bar: nothing is under way.
 struct RefreshBar: View {
     @ObservedObject var model: AppModel
     let scannedAt: Date
@@ -204,7 +203,6 @@ struct RefreshBar: View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let left = model.status?.nextIndexAt.map { max(0, $0.timeIntervalSince(context.date)) }
                 ?? max(0, cycle - context.date.timeIntervalSince(scannedAt))
-            let cycleShare = min(1, max(0, 1 - left / cycle))
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
                     Button { model.countNow() } label: {
@@ -235,25 +233,25 @@ struct RefreshBar: View {
                     .foregroundStyle(theme.secondaryText.color)
                     .lineLimit(1)
                     .transaction { $0.animation = nil }
+                    .help(working || model.isDemo ? "" : RefreshBar.nextCount(every: cycle, in: left, at: context.date))
                     Spacer(minLength: 4)
                     ActivityIcons(model: model)
                 }
                 GeometryReader { geometry in
-                    let share = model.counting ? 1 : model.refreshProgress ?? cycleShare
+                    let share = model.counting ? 1 : model.refreshProgress ?? 0
                     ZStack(alignment: .leading) {
                         Capsule().fill(theme.line.color.opacity(0.1))
                         Capsule()
                             .fill(LinearGradient(colors: [theme.tones[0].color, theme.tones[2].color],
                                                  startPoint: .leading, endPoint: .trailing))
                             .frame(width: max(3, geometry.size.width * share))
-                            .opacity(working ? 1 : 0.4)
                             .overlay {
                                 if working { Shimmer().clipShape(Capsule()) }
                             }
                     }
                 }
-                .frame(height: working ? 4 : 2)
-                .help(working ? "" : RefreshBar.nextCount(every: cycle, in: left, at: context.date))
+                .frame(height: 4)
+                .opacity(working ? 1 : 0)
                 .animation(.easeOut(duration: 0.25), value: working)
             }
         }

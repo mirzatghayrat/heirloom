@@ -48,37 +48,54 @@ struct SettingsMenu: View {
                 .padding(.horizontal, 12).padding(.vertical, 8)
             Rectangle().fill(theme.line.color.opacity(0.12)).frame(height: 1)
                 .padding(.vertical, 4).padding(.horizontal, 10)
-            Text("语言").font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.secondaryText.color)
-                .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 4)
-            ForEach(AppLanguage.allCases) { language in
-                PickerRow(theme: theme, isCurrent: model.language == language, action: { model.choose(language) }) {
-                    if let name = language.nativeName {
-                        Text(verbatim: name).font(.system(size: 13.5))
-                    } else {
-                        Text("跟随系统").font(.system(size: 13.5))
+            if !AppLanguage.offered.isEmpty {
+                Text("语言").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.secondaryText.color)
+                    .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 4)
+                ForEach(AppLanguage.offered) { language in
+                    PickerRow(theme: theme, isCurrent: model.language == language, action: { model.choose(language) }) {
+                        if let name = language.nativeName {
+                            Text(verbatim: name).font(.system(size: 13.5))
+                        } else {
+                            Text("跟随系统").font(.system(size: 13.5))
+                        }
                     }
                 }
-            }
-            if model.languageNeedsRelaunch {
+                if model.languageNeedsRelaunch {
+                    Rectangle().fill(theme.line.color.opacity(0.12)).frame(height: 1)
+                        .padding(.vertical, 4).padding(.horizontal, 10)
+                    HStack(spacing: 8) {
+                        Text("重新打开后生效").font(.system(size: 12)).foregroundStyle(theme.secondaryText.color)
+                        Spacer(minLength: 6)
+                        Button("现在重新打开") { model.relaunch() }
+                            .buttonStyle(PillButton(theme: theme, filled: true, compact: true))
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .transition(.opacity)
+                }
                 Rectangle().fill(theme.line.color.opacity(0.12)).frame(height: 1)
                     .padding(.vertical, 4).padding(.horizontal, 10)
+            }
+            if let butler = model.butler.butler?.settings {
+                Text("管家").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.secondaryText.color)
+                    .padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 2)
                 HStack(spacing: 8) {
-                    Text("重新打开后生效").font(.system(size: 12)).foregroundStyle(theme.secondaryText.color)
+                    Text(!butler.ai ? "AI 没打开" : butler.keySet || !butler.provider.needsKey ? "AI 已打开" : "AI 还缺 key")
+                        .font(.system(size: 13)).lineLimit(1)
                     Spacer(minLength: 6)
-                    Button("现在重新打开") { model.relaunch() }
-                        .buttonStyle(PillButton(theme: theme, filled: true, compact: true))
+                    Button("管家设置…") { model.openButlerSettings() }
+                        .buttonStyle(PillButton(theme: theme, filled: false, compact: true))
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .transition(.opacity)
+                Rectangle().fill(theme.line.color.opacity(0.12)).frame(height: 1)
+                    .padding(.vertical, 4).padding(.horizontal, 10)
             }
-            Rectangle().fill(theme.line.color.opacity(0.12)).frame(height: 1)
-                .padding(.vertical, 4).padding(.horizontal, 10)
             Text("连接").font(.system(size: 12, weight: .medium))
                 .foregroundStyle(theme.secondaryText.color)
                 .padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 2)
             HStack(spacing: 8) {
-                Text(model.isDemo ? "演示数据" : (model.pairing?.baseURL?.host() ?? "未配对"))
+                Text(model.isDemo ? String(localized: "演示数据") : (model.pairing?.baseURL?.host() ?? String(localized: "未配对")))
                     .font(.system(size: 13)).lineLimit(1)
                 Spacer(minLength: 6)
                 if !model.isDemo {

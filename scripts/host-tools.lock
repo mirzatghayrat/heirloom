@@ -1,0 +1,11 @@
+# Third-party tools that ship inside Heirloom.app (Contents/Resources/Host). Never committed:
+# scripts/fetch-host-tools.sh downloads each one, refuses it unless the SHA-256 matches, and
+# builds the ones that come as source. Fields: name version url sha256 kind.
+# python:   python-build-standalone; hash matches the release's SHA256SUMS.
+# ffmpeg:   official source, built LGPL (no --enable-gpl) with VideoToolbox.
+# exiftool: official release; hash matches exiftool.org/checksums.txt. Runs on /usr/bin/perl.
+# smartctl: official source release; md5 matches the release's .md5 file.
+python   3.13.18+20261215 https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-apple-darwin-install_only.tar.gz 181427362c2020b901e316118aecf7f1c8960a5cba34981c597e2dde35b01793 python
+ffmpeg   8.1.4  https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz 8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac ffmpeg
+exiftool 13.69  https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.69.tar.gz/download 6426f72d4c1e4f5893f0d00da7b4131512c31722bed07fc15f189f50b2c9af36 exiftool
+smartctl 7.5    https://github.com/smartmontools/smartmontools/releases/download/RELEASE_7_5/smartmontools-7.5.tar.gz 690b83ca331378da9ea0d9d61008c4b22dde391387b9bbad7f29387f2595f76e smartctl

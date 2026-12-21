@@ -20,7 +20,7 @@ _heirloom_cleanup_tmp() {
     local generated="$(getconf DARWIN_USER_TEMP_DIR)swift-generated-sources"
     if [[ -d "$generated" ]]; then
         local module
-        for module in 8Heirloom 8ScanCore 9MapLayout 13HeirloomTests 13ScanCoreTests 14MapLayoutTests; do
+        for module in 8Heirloom 8ScanCore 9MapLayout 8HostCore 12HeirloomHost 13HeirloomTests 13ScanCoreTests 14MapLayoutTests 13HostCoreTests; do
             rm -f -- "$generated"/@__swiftmacro_${module}[0-9]*
         done
     fi

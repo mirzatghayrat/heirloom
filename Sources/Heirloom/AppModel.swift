@@ -61,8 +61,14 @@ struct FolderFiles {
     var error: HeirloomError?
     /// Only the loose files of a folder that also has folders big enough for the map.
     var looseOnly: Bool
+    /// Only the files of this kind, when the folder was opened from the map by kind.
+    var kind: StuffKind?
 
-    var items: [BrowseItem] { listing?.items ?? [] }
+    var items: [BrowseItem] {
+        let all = listing?.items ?? []
+        guard let kind else { return all }
+        return all.filter { kind.holds($0, in: path) }
+    }
 }
 
 @MainActor
@@ -88,6 +94,13 @@ final class AppModel: ObservableObject {
         didSet { if interactive { UserDefaults.standard.set(theme.id, forKey: "theme") } }
     }
     @Published private(set) var catalog: MapCatalog?
+    /// The map by folder, also while the one on screen is by kind.
+    private(set) var folderCatalog: MapCatalog?
+    /// The disk sorted by kind; nil while the Mac mini cannot tell.
+    @Published private var kindTree: FileTree?
+    /// Whether the map on screen is by kind.
+    var byKind: Bool { catalog?.byKind == true }
+    var canShowKinds: Bool { kindTree != nil }
     @Published private(set) var focus = FileTree.root
     @Published private(set) var scene: MapScene?
     /// Set while the tree is being read from the Mac mini.
@@ -102,6 +115,9 @@ final class AppModel: ObservableObject {
     /// Why the last reading from the Mac mini failed, while it is still the latest news.
     @Published private(set) var problem: HeirloomError?
     @Published private(set) var pairing: Pairing?
+    /// macOS is asking the user whether the app may read its pairing code.
+    @Published private(set) var waitsForKeychain = false
+    private var starting = false
     /// The files of the folder on screen, when the folder is shown as files instead of a map.
     @Published private(set) var files: FolderFiles?
     @Published var selectedFile: String?
@@ -116,28 +132,111 @@ final class AppModel: ObservableObject {
     /// The Mac mini's own report: services, backups, photos, and the copies still moving in.
     @Published private(set) var status: Status?
     @Published private(set) var migrations: Migrations?
+    private var watch = MovingWatch(UserDefaults.standard.dictionary(forKey: "movingSeen") as? [String: [Double]] ?? [:])
+    /// The copies arriving right now; none while the Mac mini cannot be asked.
+    var arriving: [MigrationSource] {
+        guard problem == nil else { return [] }
+        return (migrations?.sources ?? []).filter { watch.isMoving($0, at: Date()) }
+    }
     let transfers = TransferQueue()
     /// Whether the window is in macOS full screen (no traffic lights to make room for).
     @Published var windowIsFullScreen = false
     /// The Drop-off page, while it is open.
     @Published var showsDropOffPage = false
     lazy var desk = DropOffDesk(model: self)
+    lazy var tidy = TidyDesk(model: self)
+    lazy var butler = ButlerDesk(model: self)
     /// A page that takes the whole window: the photo library or Drop-off.
-    var fullPage: Bool { showsPhotos || showsDropOffPage }
+    var fullPage: Bool { showsPhotos || showsDropOffPage || showsFolder || extra != nil }
+
+    /// The pages named at the top of the window.
+    enum Page: Int, CaseIterable { case disk, photos, media, home }
+    /// 影音 or 备份与服务 over the map; nil on the map itself and on 照片, which is a folder of it.
+    @Published private(set) var extra: Page?
+    /// The one on screen; nil on the butler's page, which belongs to none of them.
+    var page: Page? { showsDropOffPage ? nil : extra ?? (showsPhotos ? .photos : .disk) }
+    /// Whether the map was by kind when the photos were opened, to find it so again.
+    private var leftByKind = false
+
+    func turn(to page: Page) {
+        let from = self.page
+        guard page != from || showsFolder || canGoUp else { return }
+        if motion.isTransitioning { motion.settle() }
+        media.close()
+        if showsDropOffPage || showsFolder { closeDropOffPage() }
+        withAnimation(.easeInOut(duration: 0.25)) {
+            menu = nil
+            if photos.open != nil { photos.open = nil }
+            extra = page == .media || page == .home ? page : nil
+        }
+        switch page {
+        case .photos where !showsPhotos:
+            if !photosAsFolders { leftByKind = byKind }
+            openPhotos()
+        case .photos: photosInImmich = false
+        case .disk where showsPhotos || from == .disk:
+            go(to: FileTree.root)
+            if leftByKind { motion.settle(); show(byKind: true) }
+            leftByKind = false
+        default: break
+        }
+    }
+
+    lazy var media = MediaDesk(model: self)
+    /// Folders and files opened inside the app, over the page they were found on.
+    lazy var folders = FolderDesk(model: self)
+    /// Whether one of them is open; kept by `folders`.
+    @Published var showsFolder = false
+    /// The page underneath, for the button that goes back to it.
+    var pageName: String {
+        if showsDropOffPage { return butler.scene == .heard ? String(localized: "搜索结果") : String(localized: "管家") }
+        if extra == .media { return String(localized: "影音") }
+        if extra == .home { return String(localized: "备份与服务") }
+        return catalog?.crumbs(to: focus).last?.name ?? "Heirloom"
+    }
 
     func openDropOffPage() {
-        show(menu: nil)
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { showsDropOffPage = true }
+        // One change for both, so the page cannot be left behind by the card that closes.
+        folders.close()
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+            menu = nil
+            showsDropOffPage = true
+        }
+    }
+
+    /// The butler's settings, over the butler's page.
+    func openButlerSettings() {
+        guard butler.butler != nil else { return }
+        openDropOffPage()
+        butler.away = false
+        butler.settingsOpen = true
+    }
+
+    /// From anywhere to the photos, as a press on 照片 in the list does.
+    func openPhotos() {
+        if byKind {
+            show(byKind: false)
+            // The map is not seen on the way there, and a moving one refuses to open a folder.
+            motion.settle()
+        }
+        photosAsFolders = false
+        guard let tree = catalog?.tree, let folder = tree.children(of: FileTree.root).first(where: { tree.name(of: $0) == RemoteTree.photosName }) else { return }
+        closeDropOffPage()
+        go(to: folder)
     }
 
     func closeDropOffPage() {
         desk.pending = nil
+        folders.close()
         withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { showsDropOffPage = false }
     }
+    lazy var photos = PhotoDesk(model: self)
     /// Immich, kept alive between visits to 照片.
     lazy var immichWeb = ImmichWebView()
     /// Inside 照片, the folders Immich keeps its files in, instead of the photos themselves.
     @Published var photosAsFolders = false
+    /// Immich's own page instead of Heirloom's, for what only Immich can do.
+    @Published var photosInImmich = false
 
     let motion = MotionState()
     let pointer = PointerModel()
@@ -168,13 +267,14 @@ final class AppModel: ObservableObject {
     /// How old the tree may get before it is read again on its own.
     static let refreshAge: TimeInterval = 5 * 60
 
-    init(target: ScanTarget? = nil, interactive: Bool = true) {
+    init(target: ScanTarget? = nil, interactive: Bool = true, pairing: Pairing? = nil) {
+        self.pairing = pairing
         self.interactive = interactive
         let defaults = UserDefaults.standard
         theme = Theme.named((interactive ? defaults.string(forKey: "theme") : nil) ?? "")
     }
 
-    var client: HeirloomClient? { pairing.map(HeirloomClient.init) }
+    var client: HeirloomClient? { pairing.map { HeirloomClient(pairing: $0) } }
 
     /// Immich, the photo library on the Mac mini.
     var immichURL: URL? {
@@ -191,18 +291,37 @@ final class AppModel: ObservableObject {
     // MARK: Starting up
 
     func start() {
-        guard phase == .checking else { return }
+        guard phase == .checking, !starting else { return }
         if UserDefaults.standard.bool(forKey: "HeirloomDemo") {
             pairing = .demo
             volumeOverride = DemoDisk.volume
             disks = DemoDisk.disks
             health = DemoDisk.health
             show(DemoDisk.tree(scannedAt: Date().addingTimeInterval(-2 * 3600)))
+            kindTree = DemoDisk.kinds(scannedAt: Date().addingTimeInterval(-2 * 3600))
+            report = HomeReport.demo
             if interactive { watchSystem() }
+            if interactive, UserDefaults.standard.bool(forKey: "HeirloomTour") { DemoTour.start(self) }
             return
         }
-        pairing = Keychain.load()
         if interactive { watchSystem() }
+        starting = true
+        // macOS may ask the user first. The window must not stand still until they answered.
+        let slow = Task {
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { waitsForKeychain = true }
+        }
+        Task {
+            let saved = await Keychain.read()
+            slow.cancel()
+            waitsForKeychain = false
+            starting = false
+            if phase == .checking { begin(with: saved) }
+        }
+    }
+
+    private func begin(with saved: Pairing?) {
+        pairing = saved
         guard pairing != nil else {
             phase = .needsPairing
             return
@@ -227,7 +346,11 @@ final class AppModel: ObservableObject {
             }
         }
         show(tree)
+        kindTree = ScanStore.load(from: ScanStore.url(for: Self.kindsTarget))
     }
+
+    /// Where the last tree by kind is kept.
+    private static let kindsTarget = ScanTarget(path: ScanTarget.nas.path + "#kinds", isVolume: true)
 
     /// Checks a pairing by reading the tree with it; saves it only when that works.
     func pair(_ candidate: Pairing) async -> HeirloomError? {
@@ -235,7 +358,7 @@ final class AppModel: ObservableObject {
         do {
             let json = try await client.tree(minBytes: Self.smallestKept)
             let remote = try await Task.detached { try RemoteTree(json, pruneBelow: AppModel.smallestKept) }.value
-            guard Keychain.save(candidate) else { return .server(0, "钥匙串保存失败") }
+            guard Keychain.save(candidate) else { return .server(0, String(localized: "钥匙串保存失败")) }
             pairing = candidate
             finishRefresh(remote)
             return nil
@@ -248,6 +371,9 @@ final class AppModel: ObservableObject {
 
     /// True while the 连接设置 card is open.
     @Published var connectionSettingsOpen = false
+
+    /// True while the host checklist ("这台主机") is open.
+    @Published var hostSetupOpen = false
 
     /// Saves what 连接设置 tested: the addresses and code to the Keychain, the rest to settings.
     func saveConnection(_ p: Pairing, tailnet: String?, extraShares: [String], outsideFirst: Bool) {
@@ -263,6 +389,8 @@ final class AppModel: ObservableObject {
     func unpair() {
         pairing = nil
         catalog = nil
+        folderCatalog = nil
+        kindTree = nil
         scene = nil
         files = nil
         phase = .needsPairing
@@ -274,6 +402,11 @@ final class AppModel: ObservableObject {
                 MainActor.assumeIsolated { self?.windowIsFullScreen = value }
             })
         }
+        // An open card, like the butler's settings, must not keep the app from quitting.
+        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { note in
+            let window = note.object as? NSWindow
+            DispatchQueue.main.async { window?.sheets.forEach { $0.preventsApplicationTerminationWhenModal = false } }
+        })
         observers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshIfStale() }
@@ -286,17 +419,30 @@ final class AppModel: ObservableObject {
                 if self.scan == nil { Task { await self.loadStatus() } }
             }
         }
-        // Esc closes a menu, or goes back up one level.
+        // Esc closes a menu, or goes back up one level. On the butler's page the arrows and
+        // Return choose, as long as nothing is being typed.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard event.keyCode == 53, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
-                  NSApp.modalWindow == nil, let self else { return event }
-            return MainActor.assumeIsolated { self.escape() } ? nil : event
+            let pressed = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            guard pressed.isEmpty, NSApp.modalWindow == nil, let self else { return event }
+            let code = event.keyCode
+            return MainActor.assumeIsolated {
+                // While an input method is composing, every key is its own.
+                if (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+                if code == 53 { return self.escape() }
+                guard self.menu == nil, NSApp.keyWindow?.sheetParent == nil else { return false }
+                if self.showsFolder || self.folders.look != nil { return self.folders.key(code) }
+                if self.showsDropOffPage { return self.butler.key(code) }
+                if self.extra == .media { return self.media.key(code) }
+                // Space looks at the picked file, as in the Finder.
+                if code == 49, self.showsFiles, !self.fullPage, let name = self.selectedFile { self.lookInside(name); return true }
+                return self.showsPhotos && !self.showsImmich && self.photos.key(code)
+            } ? nil : event
         }
     }
 
     private func escape() -> Bool {
         // In the photo library Esc belongs to Immich (closing a photo, a search).
-        if showsPhotos, menu == nil,
+        if showsImmich, menu == nil,
            let responder = NSApp.keyWindow?.firstResponder as? NSView, responder.isDescendant(of: immichWeb.view) {
             return false
         }
@@ -304,13 +450,20 @@ final class AppModel: ObservableObject {
             show(menu: nil)
             return true
         }
+        if folders.escape() { return true }
         if showsDropOffPage {
             if desk.preview != nil { desk.preview = nil }
             else if desk.pending != nil { desk.pending = nil }
             else if !desk.selection.isEmpty { desk.selection = [] }
-            else { closeDropOffPage() }
+            else if !butler.escape() { closeDropOffPage() }
             return true
         }
+        if extra != nil { return extra == .media && media.escape() }
+        if showsImmich, photos.ready {
+            photosInImmich = false
+            return true
+        }
+        if showsPhotos, !showsImmich, photos.escape() { return true }
         if selectedFile != nil {
             selectedFile = nil
             return true
@@ -376,6 +529,7 @@ final class AppModel: ObservableObject {
                 let remote = try await Task.detached { try RemoteTree(json, pruneBelow: AppModel.smallestKept) }.value
                 step(0.8)
                 finishRefresh(remote)
+                await loadKinds()
                 await loadStatus()
                 step(1)
                 try? await Task.sleep(for: .milliseconds(450))
@@ -430,14 +584,49 @@ final class AppModel: ObservableObject {
         // The Tailscale name (name.tailnet.ts.net): macOS allows plain HTTP to ts.net only, so
         // the 100.x address is not used.
         if let json = try? await client.json("/api/v1/health") {
+            let version = json["version"].string ?? ""
+            photos.learn(version: version)
+            media.learn(version: version)
             if let name = json["remote_address"].string, name.contains(".ts.net") { learnRemoteAddress(name) }
             if let tailnet = json["tailnet"].string, !tailnet.isEmpty {
                 UserDefaults.standard.set(tailnet, forKey: "homeTailnet")
             }
         }
         if let json = try? await client.json("/api/v1/status") { status = Status(json) }
-        if let json = try? await client.json("/api/v1/migrations") { migrations = Migrations(json) }
+        if let json = try? await client.json("/api/v1/migrations") {
+            let new = Migrations(json)
+            watch.note(new.sources, at: Date())
+            UserDefaults.standard.set(watch.seen, forKey: "movingSeen")
+            migrations = new
+        }
         if let json = try? await client.json("/api/v1/disks/health") { health = DiskHealth.list(json) }
+        if media.ready, let json = try? await client.json("/api/v1/services") { report = HomeReport(json) }
+        butler.prepare()
+        photos.prepare()
+        media.prepare()
+    }
+
+    /// What runs on the Mac mini and what is backed up; nil while its service cannot say.
+    @Published var report: HomeReport?
+
+    /// True while the Mac mini removes the converter's copies.
+    @Published var clearingConverted = false
+
+    /// Removes the converter's own copies on the Mac mini (the owner confirmed it first).
+    func clearConverted() {
+        guard let pairing, !clearingConverted else { return }
+        clearingConverted = true
+        Task {
+            defer { clearingConverted = false }
+            do {
+                let j = try await HeirloomClient(pairing: pairing).post("/api/v1/converted/clear", [:])
+                let freed = UInt64(max(j["bytes"].double ?? 0, 0))
+                flash(String(localized: "清掉了 \(Int(j["count"].double ?? 0)) 个副本，空出 \(Format.size(freed))。"))
+            } catch {
+                flash((error as? HeirloomError)?.detail ?? error.localizedDescription)
+            }
+            await loadStatus()
+        }
     }
 
     /// The disks' health, in the order of `disks`.
@@ -530,16 +719,60 @@ final class AppModel: ObservableObject {
             let url = ScanStore.url(for: target), tree = remote.tree
             Task.detached(priority: .utility) { ScanStore.save(tree, to: url) }
         }
-        // Stay in the same folder when it still exists.
-        let path = catalog.map { $0.tree.path(of: focus) }
-        let first = catalog == nil
-        catalog = MapCatalog(tree: remote.tree, volume: remote.disk)
-        focus = path.flatMap { remote.tree.index(ofPath: $0) } ?? FileTree.root
-        shownFocus = focus
+        folderCatalog = MapCatalog(tree: remote.tree, volume: remote.disk)
+        // By kind, the map waits for its own new figures, which come right after.
+        if !byKind { update(to: folderCatalog) }
         phase = .ready
-        rebuild(first ? .swap : .update)
         if files != nil { loadFiles() }
         if menu == .dropOff { loadDropOff() }
+    }
+
+    /// Puts new figures on screen and stays in the same folder when it still exists.
+    private func update(to new: MapCatalog?) {
+        guard let new else { return }
+        let path = catalog.map { $0.tree.path(of: focus) }
+        let first = catalog == nil
+        catalog = new
+        focus = path.flatMap { new.tree.index(ofPath: $0) } ?? FileTree.root
+        shownFocus = focus
+        rebuild(first ? .swap : .update)
+    }
+
+    // MARK: By kind
+
+    private var kindCatalog: MapCatalog? { kindTree.map { MapCatalog(tree: $0, volume: volumeOverride, byKind: true) } }
+
+    /// The same disk sorted by kind. A Mac mini that cannot do that leaves the switch away.
+    func loadKinds() async {
+        guard let client, !isDemo else { return }
+        do {
+            let json = try await client.kinds(minBytes: Self.smallestKept)
+            let tree = try await Task.detached { try KindTree.read(json, pruneBelow: AppModel.smallestKept) }.value
+            withAnimation(.easeOut(duration: 0.25)) { kindTree = tree }
+            if byKind { update(to: kindCatalog) }
+            if interactive {
+                let url = ScanStore.url(for: Self.kindsTarget)
+                Task.detached(priority: .utility) { ScanStore.save(tree, to: url) }
+            }
+        } catch HeirloomError.server(404, _) {
+            show(byKind: false)
+            kindTree = nil
+        } catch {
+            // Not counted yet, or out of reach for a moment: the last figures stay.
+        }
+    }
+
+    /// Changes between the map by folder and by kind, at the top of the disk.
+    func show(byKind wanted: Bool) {
+        guard wanted != byKind, !motion.isTransitioning || !wanted, let new = wanted ? kindCatalog : folderCatalog else { return }
+        files = nil
+        selectedFile = nil
+        withAnimation(.snappy(duration: 0.3)) {
+            catalog = new
+            focus = FileTree.root
+        }
+        shownFocus = focus
+        rebuild(.swap)
     }
 
     private func failRefresh(_ error: HeirloomError) {
@@ -556,7 +789,8 @@ final class AppModel: ObservableObject {
 
     /// Shows a tree, from the saved copy or the demo.
     func show(_ tree: FileTree) {
-        catalog = MapCatalog(tree: tree, volume: volumeOverride)
+        folderCatalog = MapCatalog(tree: tree, volume: volumeOverride)
+        catalog = folderCatalog
         focus = FileTree.root
         shownFocus = FileTree.root
         phase = .ready
@@ -574,10 +808,20 @@ final class AppModel: ObservableObject {
 
     var canNavigate: Bool { catalog?.isLive == false }
 
-    /// True when 照片 is on screen as the photo library (Immich) rather than as a map.
+    /// True when 照片 is on screen as photos rather than as a map.
     var showsPhotos: Bool {
-        guard !photosAsFolders, immichURL != nil, let catalog else { return false }
-        return catalog.tree.path(of: focus) == "/照片"
+        guard extra == nil, !photosAsFolders, immichURL != nil || isDemo || photos.ready, let catalog, !catalog.byKind else { return false }
+        return catalog.tree.path(of: focus) == "/" + RemoteTree.photosName
+    }
+
+    /// True when that is Immich's own page: asked for, or the Mac mini cannot list photos yet.
+    var showsImmich: Bool { showsPhotos && !isDemo && (photosInImmich || !photos.ready) }
+
+    func openImmich(at photo: LibraryPhoto? = nil) {
+        guard let url = immichURL else { return }
+        if let photo { immichWeb.show(photo, at: url) } else { immichWeb.open(url) }
+        photos.open = nil
+        photosInImmich = true
     }
 
     /// True when the folder on screen is shown as its files rather than as a map: it has no
@@ -588,9 +832,11 @@ final class AppModel: ObservableObject {
 
     /// The server path of a node, like `Family/搬家中转`.
     func serverPath(of index: Int) -> String {
-        guard let catalog else { return "" }
-        return RemoteTree.serverPath(forTreePath: catalog.tree.path(of: index))
+        catalog?.serverPath(of: index) ?? ""
     }
+
+    /// Whether an item is a folder or file on the Mac mini, and not a kind or a stand-in.
+    func isPlace(_ item: MapItem) -> Bool { item.isEntry && !serverPath(of: item.id).isEmpty }
 
     /// Whether a folder has folders inside it big enough for the map.
     private func hasFolders(_ index: Int) -> Bool {
@@ -601,6 +847,7 @@ final class AppModel: ObservableObject {
         guard let catalog, canNavigate else { return }
         switch item.kind {
         case .folder where item.id >= 0:
+            if byKind, !isPlace(item), !hasFolders(item.id) { flash(String(localized: "这一类都是很小的文件，散在各处。")); return }
             go(to: item.id)
         case .file where item.owner >= 0:
             // A file the flow reached: its folder's files, with this one picked.
@@ -610,6 +857,10 @@ final class AppModel: ObservableObject {
         case .small:
             // The loose files (and tiny folders) of the folder they belong to.
             let owner = item.owner >= 0 ? item.owner : item.id >= 0 ? Int(catalog.tree.nodes[item.id].parent) : focus
+            guard !serverPath(of: owner).isEmpty || !byKind else {
+                flash(String(localized: "这些都很小，散在各处。按文件夹看更好找。"))
+                return
+            }
             if owner != focus { go(to: owner) }
             showLooseFiles()
         default:
@@ -619,6 +870,7 @@ final class AppModel: ObservableObject {
 
     func go(to index: Int) {
         guard index != focus || files?.looseOnly == true, canNavigate, !motion.isTransitioning else { return }
+        folders.close()
         selectedFile = nil
         files = nil
         if index != focus {
@@ -627,14 +879,17 @@ final class AppModel: ObservableObject {
         }
         photosAsFolders = false
         showsDropOffPage = false
-        if showsPhotos, let url = immichURL { immichWeb.open(url) }
+        extra = nil
+        photosInImmich = false
+        if showsImmich, let url = immichURL { immichWeb.open(url) }
         if focus != FileTree.root, !hasFolders(focus) {
-            files = FolderFiles(path: serverPath(of: focus), looseOnly: false)
+            files = FolderFiles(path: serverPath(of: focus), looseOnly: false, kind: catalog?.kind(of: focus))
             loadFiles()
         }
     }
 
     func goUp() {
+        if extra != nil { if extra == .media { _ = media.escape() }; return }
         guard let catalog else { return }
         if files?.looseOnly == true {
             files = nil
@@ -642,18 +897,19 @@ final class AppModel: ObservableObject {
             return
         }
         guard focus != FileTree.root else { return }
-        go(to: Int(catalog.tree.nodes[focus].parent))
+        go(to: catalog.parent(of: focus))
     }
 
     /// Opens a folder by its server path, as far as the tree knows it.
     func go(toServerPath path: String) {
+        show(byKind: false)
         guard let catalog, let index = catalog.tree.nearestIndex(toPath: RemoteTree.treePath(forServerPath: path)) else { return }
         go(to: index)
     }
 
     private func showLooseFiles() {
         selectedFile = nil
-        files = FolderFiles(path: serverPath(of: focus), looseOnly: true)
+        files = FolderFiles(path: serverPath(of: focus), looseOnly: true, kind: catalog?.kind(of: focus))
         loadFiles()
     }
 
@@ -684,7 +940,7 @@ final class AppModel: ObservableObject {
             let kids = catalog.tree.children(of: index)
             let hasLoose = kids.isEmpty ? catalog.tree.nodes[index].size > 0
                 : kids.contains(where: { catalog.tree.nodes[$0].kind == .smallItems })
-            if hasLoose, index != FileTree.root, catalog.files[index] == nil {
+            if hasLoose, !serverPath(of: index).isEmpty, catalog.files[index] == nil {
                 wanted.append((index, serverPath(of: index)))
             }
             guard depth < 3 else { continue }
@@ -713,7 +969,8 @@ final class AppModel: ObservableObject {
         // Far below the tree-sized range the small-items stand-ins use (-9 000 − folder).
         var next = -100_000_000 - catalog.files.values.reduce(0) { $0 + $1.count }
         for (index, path) in folders where catalog.files[index] == nil {
-            catalog.files[index] = (fileLists[path] ?? []).filter { $0.bytes > 0 }.map { file in
+            let kind = catalog.kind(of: index)
+            catalog.files[index] = (fileLists[path] ?? []).filter { $0.bytes > 0 && kind?.holds($0, in: path) != false }.map { file in
                 next -= 1
                 return MapItem(id: next, name: file.name, size: UInt64(file.bytes), kind: .file, owner: index)
             }
@@ -733,7 +990,7 @@ final class AppModel: ObservableObject {
     /// 资料 › 搬家中转 › 网盘下载 is 3.
     func level(of index: Int) -> Int {
         guard let catalog else { return 0 }
-        return catalog.tree.ancestors(of: index).count - 1
+        return catalog.crumbs(to: index).count - 1
     }
 
     enum Change: Sendable {
@@ -867,22 +1124,33 @@ final class AppModel: ObservableObject {
         guard !motion.isTransitioning, let scene else { return }
         switch scene {
         case .bubbles(let scene):
-            guard let first = scene.hit(location).first else { return }
+            guard let first = scene.hit(location).first else {
+                return back(from: location) { !scene.hit($0).isEmpty }
+            }
             open(scene.cells[first].item)
         case .flow(let scene):
-            guard let bar = scene.hit(location) else { return }
+            guard let bar = scene.hit(location) else {
+                return back(from: location) { scene.hit($0) != nil }
+            }
             open(scene.bars[bar].item)
         }
+    }
+
+    /// A click beside everything goes up one level, but not from the thin line between two things.
+    private func back(from location: CGPoint, hits: (CGPoint) -> Bool) {
+        guard canGoUp else { return }
+        let near = (0..<8).contains { hits(CGPoint(x: location.x + cos(Double($0) * .pi / 4) * 10, y: location.y + sin(Double($0) * .pi / 4) * 10)) }
+        if !near { goUp() }
     }
 
     func entry(at location: CGPoint) -> MapItem? {
         guard canNavigate, let scene else { return nil }
         switch scene {
         case .bubbles(let scene):
-            return scene.hit(location).first.map { scene.cells[$0].item }.flatMap { $0.isEntry ? $0 : nil }
+            return scene.hit(location).first.map { scene.cells[$0].item }.flatMap { isPlace($0) ? $0 : nil }
         case .flow(let scene):
             guard let bar = scene.hit(location) else { return nil }
-            return scene.bars[bar].item.isEntry ? scene.bars[bar].item : nil
+            return isPlace(scene.bars[bar].item) ? scene.bars[bar].item : nil
         }
     }
 
@@ -894,7 +1162,8 @@ final class AppModel: ObservableObject {
         case .hidden, .unscanned: detail = String(localized: "系统、快照和隐藏文件")
         case .small: detail = String(localized: "这里散落的文件和小文件夹，点开看")
         case .folder, .file:
-            detail = item.id >= 0 ? (catalog?.tree.path(of: item.id) ?? "").split(separator: "/").joined(separator: " › ") : ""
+            detail = byKind && item.id >= 0 && !isPlace(item) ? String(localized: "点开看都在哪些文件夹里")
+                : item.id >= 0 ? (catalog?.tree.path(of: item.id) ?? "").split(separator: "/").joined(separator: " › ") : ""
         }
         return HoverInfo(title: item.title, size: Format.size(item.size),
                          share: Format.percent(Double(item.size) / max(total, 1)), detail: detail)
@@ -904,7 +1173,7 @@ final class AppModel: ObservableObject {
 
     /// Shows a folder of the map in the Finder, through the Mac mini's file share.
     func reveal(_ item: MapItem) {
-        guard item.isEntry else { return }
+        guard isPlace(item) else { return }
         revealServerPath(serverPath(of: item.id), select: true)
     }
 
@@ -923,11 +1192,23 @@ final class AppModel: ObservableObject {
         guard let path = files?.path else { return }
         let item = files?.items.first { $0.name == name }
         if item?.isDir == true {
-            go(toServerPath: Paths.join(path, name))
-            if serverPath(of: focus) != Paths.join(path, name) { revealServerPath(Paths.join(path, name), select: false) }
+            // The map leaves out small folders; those open as a page of their own.
+            let inside = Paths.join(path, name)
+            let known = catalog.flatMap { $0.tree.nearestIndex(toPath: $0.treePath(forServerPath: inside, near: focus)) }
+            if let known, serverPath(of: known) == inside { go(to: known) } else { folders.open(inside) }
             return
         }
-        withLocalURL(Paths.join(path, name)) { NSWorkspace.shared.open($0) }
+        openServerPath(Paths.join(path, name))
+    }
+
+    func openServerPath(_ path: String) { withLocalURL(path) { NSWorkspace.shared.open($0) } }
+
+    /// Looks at a file of the folder on screen without leaving the app.
+    func lookInside(_ name: String) {
+        guard let files, let item = files.items.first(where: { $0.name == name }) else { return }
+        if item.isDir { openFile(name); return }
+        selectedFile = name
+        folders.look(at: Paths.join(files.path, name), among: files.items.filter { !$0.isDir }.map { Paths.join(files.path, $0.name) })
     }
 
     func revealFile(_ name: String) {
@@ -937,7 +1218,11 @@ final class AppModel: ObservableObject {
 
     func copyPath(_ name: String) {
         guard let path = files?.path else { return }
-        withLocalURL(Paths.join(path, name)) { url in
+        copyServerPath(Paths.join(path, name))
+    }
+
+    func copyServerPath(_ path: String) {
+        withLocalURL(path) { url in
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url.path, forType: .string)
             self.flash(String(localized: "已拷贝路径"))
@@ -963,9 +1248,11 @@ final class AppModel: ObservableObject {
         return nil
     }
 
-    private func withLocalURL(_ path: String, _ action: @escaping (URL) -> Void) {
+    /// Connects the share when needed. Without `failed` the reason shows at the bottom of the window.
+    func withLocalURL(_ path: String, failed: ((String) -> Void)? = nil, _ action: @escaping (URL) -> Void) {
+        let failed = failed ?? { self.flash($0) }
         guard let mounts else {
-            flash(String(localized: "演示模式里打不开文件。"))
+            failed(String(localized: "演示模式里打不开文件。"))
             return
         }
         Task {
@@ -973,7 +1260,7 @@ final class AppModel: ObservableObject {
                 let url = try await mounts.localURL(for: path)
                 action(url)
             } catch {
-                flash((error as? MountError)?.message ?? String(localized: "连不上 Mac mini 的共享"))
+                failed((error as? MountError)?.message ?? String(localized: "连不上 Mac mini 的共享"))
             }
         }
     }
@@ -1058,15 +1345,15 @@ final class AppModel: ObservableObject {
 
     /// Folders something in Drop-off can go to: the folder on screen, then the folders in 资料.
     var moveTargets: [(title: String, path: String)] {
-        guard let catalog else { return [] }
+        guard let catalog, let folders = folderCatalog else { return [] }
         var out: [(String, String)] = []
         let here = serverPath(of: focus)
         if here.hasPrefix("Family/"), !here.hasPrefix(Paths.dropOff), focus != FileTree.root {
             out.append((String(localized: "这里：\(catalog.tree.name(of: focus))"), here))
         }
-        if let family = catalog.tree.index(ofPath: RemoteTree.treePath(forServerPath: "Family")) {
-            for item in catalog.children(of: family) where item.kind == .folder && item.id >= 0 {
-                let path = serverPath(of: item.id)
+        if let family = folders.tree.index(ofPath: RemoteTree.treePath(forServerPath: "Family")) {
+            for item in folders.children(of: family) where item.kind == .folder && item.id >= 0 {
+                let path = folders.serverPath(of: item.id)
                 if path != Paths.staging, path != here { out.append((item.title, path)) }
             }
         }
@@ -1106,7 +1393,7 @@ final class AppModel: ObservableObject {
     /// How many things wait in Drop-off, from the fresh listing or else the tree.
     var dropOffCount: Int? {
         if let dropOff { return dropOff.items.count }
-        guard let catalog, let index = catalog.tree.index(ofPath: RemoteTree.treePath(forServerPath: Paths.dropOff)) else { return nil }
+        guard let catalog = folderCatalog, let index = catalog.tree.index(ofPath: RemoteTree.treePath(forServerPath: Paths.dropOff)) else { return nil }
         return catalog.tree.children(of: index).reduce(0) { $0 + max(1, Int(catalog.tree.nodes[$1].itemCount)) }
     }
 
@@ -1117,6 +1404,7 @@ final class AppModel: ObservableObject {
         forcedMode = mode
         self.theme = theme
         catalog = MapCatalog(tree: tree, volume: volumeOverride, isLive: live != nil)
+        folderCatalog = catalog
         scan = live
         self.focus = focus
         shownFocus = focus
@@ -1135,6 +1423,20 @@ final class AppModel: ObservableObject {
         shown.listing = Listing(path: shown.path, name: "", bytes: items.reduce(0) { $0 + $1.bytes }, scannedAt: Date(), items: items)
         files = shown
         selectedFile = selected
+    }
+
+    /// The map by kind, with a kind opened when `names` says so.
+    func presentKinds(_ tree: FileTree, names: [String]) {
+        kindTree = tree
+        guard names != ["off"], let kinds = kindCatalog else { return }
+        catalog = kinds
+        for name in names {
+            guard let next = kinds.items(in: focus).first(where: { $0.title == name }) else { continue }
+            focus = next.id
+        }
+        shownFocus = focus
+        rebuildNow()
+        motion.settle()
     }
 
     func presentDisks(_ list: [DiskSummary]) {

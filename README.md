@@ -26,7 +26,7 @@ the same window, and gives new arrivals a place to be sorted.
 - **Menu bar.** One line when all is well, the list of things to look at
   when not.
 
-The interface is in Simplified Chinese.
+The interface is in English and Simplified Chinese (Settings › Language).
 
 ## How it fits together
 
@@ -68,6 +68,9 @@ Without a server, start it with made-up data:
 ```sh
 open build/stage.noindex/Heirloom.app --args -HeirloomDemo YES
 ```
+
+Add `-HeirloomTour YES` and the demo walks through every page by itself
+(this is how the product film on aralem.dev/heirloom was recorded).
 
 To sign with your own certificate, put `HEIRLOOM_BUNDLE_ID` and
 `HEIRLOOM_IDENTITY` in `local.env` (git-ignored). On first launch the app

@@ -51,7 +51,7 @@ import Foundation
         var rep = BatchReport()
         report = rep
         reportURL = nil
-        phase = "正在连接 Mac mini 的共享…"
+        phase = String(localized: "正在连接 Mac mini 的共享…")
 
         let jobs = Self.plan(urls, failures: &rep.files)
         totalBytes = jobs.reduce(0) { $0 + $1.size }
@@ -69,9 +69,9 @@ import Foundation
         var pending: [(index: Int, hash: String)] = []   // copied, waiting for the Mac mini's hash
 
         for job in jobs {
-            phase = "正在拷贝 \(job.name)"
+            phase = String(localized: "正在拷贝 \(job.name)")
             let remoteDirPath = ([Paths.dropOff] + job.dir).joined(separator: "/")
-            var result = FileResult(local: job.local, remote: Paths.join(remoteDirPath, job.name), outcome: .failed("没拷"))
+            var result = FileResult(local: job.local, remote: Paths.join(remoteDirPath, job.name), outcome: .failed(String(localized: "没拷")))
             do {
                 let dirURL = try Self.ensureDir(root: root, components: job.dir)
                 var names = taken[dirURL] ?? Set((try? FileManager.default.contentsOfDirectory(atPath: dirURL.path)) ?? [])
@@ -91,7 +91,7 @@ import Foundation
                 }
                 let finalURL = try await Self.copy(job.local, into: dirURL, as: name, taken: &names)
                 taken[dirURL] = names
-                result = FileResult(local: job.local, remote: Paths.join(remoteDirPath, finalURL.lastPathComponent), outcome: .failed("还没核对"))
+                result = FileResult(local: job.local, remote: Paths.join(remoteDirPath, finalURL.lastPathComponent), outcome: .failed(String(localized: "还没核对")))
                 rep.files.append(result)
                 pending.append((rep.files.count - 1, localHash))
             } catch {
@@ -103,7 +103,7 @@ import Foundation
         }
 
         // Ask the Mac mini to hash what landed; it may need a moment to see new files.
-        phase = "正在核对…"
+        phase = String(localized: "正在核对…")
         var left = pending
         for wait in [0, 3, 8, 20] {
             if left.isEmpty { break }
@@ -144,7 +144,7 @@ import Foundation
         for url in urls {
             let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
             if v?.isSymbolicLink == true {
-                failures.append(FileResult(local: url, remote: Paths.dropOff, outcome: .failed("这是替身/符号链接，没有拷")))
+                failures.append(FileResult(local: url, remote: Paths.dropOff, outcome: .failed(String(localized: "这是替身/符号链接，没有拷"))))
             } else if v?.isDirectory == true {
                 let top = url.lastPathComponent
                 let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey]
@@ -154,7 +154,7 @@ import Foundation
                     let rel = f.path(percentEncoded: false).dropFirst(url.path(percentEncoded: false).count)
                         .split(separator: "/").map(String.init)
                     if fv.isSymbolicLink == true {
-                        failures.append(FileResult(local: f, remote: Paths.dropOff, outcome: .failed("这是替身/符号链接，没有拷")))
+                        failures.append(FileResult(local: f, remote: Paths.dropOff, outcome: .failed(String(localized: "这是替身/符号链接，没有拷"))))
                         continue
                     }
                     jobs.append(Job(local: f, size: Int64(fv.fileSize ?? 0), dir: [top] + rel.dropLast(), name: rel.last ?? f.lastPathComponent))
@@ -162,7 +162,7 @@ import Foundation
             } else if v != nil {
                 jobs.append(Job(local: url, size: Int64(v?.fileSize ?? 0), dir: [], name: url.lastPathComponent))
             } else {
-                failures.append(FileResult(local: url, remote: Paths.dropOff, outcome: .failed("读不到这个文件")))
+                failures.append(FileResult(local: url, remote: Paths.dropOff, outcome: .failed(String(localized: "读不到这个文件"))))
             }
         }
         return jobs
@@ -175,7 +175,7 @@ import Foundation
             u = u.appending(path: c, directoryHint: .isDirectory)
             var isDir: ObjCBool = false
             if FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir) {
-                if !isDir.boolValue { throw TransferError("Drop-off 里已经有一个叫「\(c)」的文件，和文件夹同名") }
+                if !isDir.boolValue { throw TransferError(String(localized: "Drop-off 里已经有一个叫「\(c)」的文件，和文件夹同名")) }
             } else {
                 try FileManager.default.createDirectory(at: u, withIntermediateDirectories: false)
             }
@@ -202,7 +202,7 @@ import Foundation
             }
         }
         try? FileManager.default.removeItem(at: temp)   // our own temporary file
-        throw TransferError("找不到不重名的名字")
+        throw TransferError(String(localized: "找不到不重名的名字"))
     }
 
     nonisolated static func sha256(_ url: URL) async throws -> String {
@@ -228,7 +228,7 @@ import Foundation
         if let h = e as? HeirloomError { return h.title }
         if let m = e as? MountError { return m.message }
         let ns = e as NSError
-        if ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError { return "盘满了" }
+        if ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError { return String(localized: "盘满了") }
         return ns.localizedDescription
     }
 }

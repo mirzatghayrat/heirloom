@@ -177,6 +177,15 @@ struct RecentAsset: Identifiable, Sendable {
         thumbnail = j["thumbnail"].string
     }
     var previewPath: String { "/api/v1/photos/assets/\(id)/thumbnail?size=preview" }
+    /// How the butler's page names it among the files on the disk.
+    var butlerPreview: String { Self.mark + id }
+    private static let mark = "immich:"
+
+    /// Where the small picture is for such a name; nil when it is something else.
+    static func smallPath(_ preview: String) -> String? {
+        guard let id = preview.after(mark).flatMap(UUID.init(uuidString:)) else { return nil }
+        return "/api/v1/photos/assets/\(id.uuidString.lowercased())/thumbnail?size=thumbnail"
+    }
 }
 
 struct ButlerKey: Identifiable, Sendable {
@@ -193,10 +202,10 @@ struct ButlerKey: Identifiable, Sendable {
 
     var accessLabel: String {
         switch access {
-        case "read_write": "可读可写"
-        case "read_only": "只能看"
-        case "add_only": "只能添加"
-        case "ask_every_time": "每次问你"
+        case "read_write": String(localized: "可读可写")
+        case "read_only": String(localized: "只能看")
+        case "add_only": String(localized: "只能添加")
+        case "ask_every_time": String(localized: "每次问你")
         default: access
         }
     }

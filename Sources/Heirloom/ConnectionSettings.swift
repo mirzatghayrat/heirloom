@@ -9,6 +9,8 @@ struct ConnectionSettings: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
+    /// This Mac carries the big disk (or was set up as the host).
+    @State private var isHost = false
     @State private var home = ""
     @State private var outside = ""
     @State private var newCode = ""
@@ -61,7 +63,7 @@ struct ConnectionSettings: View {
                 if !TailscaleLink.installed {
                     Text("这台 Mac 没装 Tailscale。").font(.system(size: 13)).foregroundStyle(theme.secondaryText.color)
                 } else if accounts.isEmpty {
-                    Text(tailnet.isEmpty ? "Tailscale 里还没有登录的账号。" : tailnet).font(.system(size: 13))
+                    Text(tailnet.isEmpty ? String(localized: "Tailscale 里还没有登录的账号。") : tailnet).font(.system(size: 13))
                 } else {
                     Picker("", selection: $tailnet) {
                         if tailnet.isEmpty { Text("还没选").tag("") }
@@ -84,7 +86,7 @@ struct ConnectionSettings: View {
                         .buttonStyle(PillButton(theme: theme, filled: false, compact: true))
                     }
                     if let token = saved?.token, !token.isEmpty {
-                        Text("已存在钥匙串（末尾 \(String(token.suffix(4)))）").font(.system(size: 11.5))
+                        Text(String(localized: "已存在钥匙串（末尾 \(String(token.suffix(4)))）")).font(.system(size: 11.5))
                             .foregroundStyle(theme.secondaryText.color)
                     }
                 }
@@ -119,6 +121,18 @@ struct ConnectionSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if isHost {
+                HStack(spacing: 10) {
+                    Image(systemName: "macmini").font(.system(size: 15)).foregroundStyle(theme.secondaryText.color)
+                    Text("这台 Mac 就是家里的主机").font(.system(size: 13))
+                    Spacer()
+                    Button("这台主机…") { dismiss(); model.hostSetupOpen = true }
+                        .buttonStyle(PillButton(theme: theme, filled: false, compact: true))
+                }
+                .padding(12)
+                .background(theme.text.color.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
             HStack(spacing: 10) {
                 Button(busy ? "正在测试…" : "测试连接") { Task { await check() } }
                     .buttonStyle(PillButton(theme: theme, filled: false))
@@ -137,7 +151,10 @@ struct ConnectionSettings: View {
         .padding(24)
         .frame(width: 620, alignment: .leading)
         .background(theme.background.color)
-        .onAppear(perform: load)
+        .onAppear {
+            load()
+            isHost = HostController.isHostCandidate()
+        }
     }
 
     // MARK: Rows
@@ -261,7 +278,7 @@ struct ConnectionSettings: View {
     }
 }
 
-private struct FieldLook: ViewModifier {
+struct FieldLook: ViewModifier {
     let theme: Theme
     func body(content: Content) -> some View {
         content

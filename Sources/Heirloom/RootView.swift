@@ -15,7 +15,16 @@ struct RootView: View {
             WindowGrip()
             switch model.phase {
             case .checking:
-                EmptyView()
+                if model.waitsForKeychain {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("macOS 在等你回答").font(.system(size: 24, weight: .semibold))
+                        Text("它问的是：能不能让 Heirloom 读取存在钥匙串里的配对码。没有配对码就连不上 Mac mini。那个窗口可能被别的窗口挡住了。")
+                            .font(.system(size: 14)).foregroundStyle(theme.secondaryText.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(width: 420, alignment: .leading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             case .needsPairing:
                 PairingView(model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .ready:
@@ -29,6 +38,7 @@ struct RootView: View {
                         MapArea(model: model, live: live)
                     }
                     .animation(.spring(response: 0.45, dampingFraction: 0.86), value: model.fullPage)
+                    TopBar(model: model)
                 } else if let problem = model.problem {
                     // Nothing saved yet, and the Mac mini cannot be reached.
                     VStack(alignment: .leading, spacing: 12) {
@@ -48,6 +58,9 @@ struct RootView: View {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+            if model.showsPhotos, !model.showsImmich { OpenPhotoLayer(model: model, desk: model.photos) }
+            if model.extra == .media { FilmLayer(model: model, desk: model.media) }
+            FileLookLayer(model: model, desk: model.folders)
             if dropping {
                 DropFrame(theme: theme).allowsHitTesting(false)
             }
@@ -78,19 +91,20 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $model.connectionSettingsOpen) { ConnectionSettings(model: model) }
+        .sheet(isPresented: $model.hostSetupOpen) { HostSetupSheet(theme: model.theme, demo: model.isDemo) }
         .overlay(alignment: .bottom) {
             if let notice = model.notice {
                 Text(notice).font(.system(size: 12.5, weight: .medium))
                     .padding(.horizontal, 16).padding(.vertical, 9)
                     .background(theme.background.lighter(theme.isDark ? 0.1 : -0.05).color, in: Capsule())
-                    .overlay(Capsule().strokeBorder(theme.line.color.opacity(0.2)))
+                    .overlay(Capsule(style: .circular).strokeBorder(theme.line.color.opacity(0.2)))
                     .padding(.bottom, 30)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            model.phase == .ready && !model.showsPhotos && model.drop(urls.filter(\.isFileURL))
-        } isTargeted: { dropping = $0 && model.phase == .ready && !model.showsPhotos }
+            model.phase == .ready && !model.showsImmich && model.drop(urls.filter(\.isFileURL))
+        } isTargeted: { dropping = $0 && model.phase == .ready && !model.showsImmich }
         .foregroundStyle(theme.text.color)
         .preferredColorScheme(theme.isDark ? .dark : .light)
         .ignoresSafeArea()
@@ -129,56 +143,99 @@ private struct MapArea: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 16) {
-                if model.showsPhotos {
-                    // Back to 照片 in Heirloom (its folders), where 「在 Immich 看照片」 comes back here.
-                    BackButton(model: model, parent: "Heirloom") { model.photosAsFolders = true }
-                } else if model.showsDropOffPage {
-                    Button { model.closeDropOffPage() } label: {
-                        Label("返回地图", systemImage: "chevron.left").font(.system(size: 13, weight: .medium))
-                    }
-                    .buttonStyle(PillButton(theme: model.theme, filled: false, compact: true))
-                    .help("回到地图（Esc）")
-                } else if let parent = parentName {
-                    BackButton(model: model, parent: parent)
-                        .transition(.scale(scale: 0.85, anchor: .leading).combined(with: .opacity))
-                }
                 Spacer()
-                if !model.fullPage { DropOffButton(model: model) }
-                if !model.showsPhotos { GearButton(model: model) }
+                if !model.showsDropOffPage, !model.showsImmich { DropOffButton(model: model) }
+                if model.showsPhotos, !model.showsImmich { PhotosMore(model: model) }
+                if !model.showsImmich { GearButton(model: model) }
             }
             .frame(height: Metrics.barHeight)
-            // Without the panel, the bar starts after the window's traffic lights.
-            // Without the panel, the bar starts just after the window's traffic lights.
-            .padding(.leading, leading)
             .padding(.trailing, Metrics.mapInsets.trailing - 6)
 
             ZStack(alignment: .topLeading) {
                 MapCanvas(model: model, live: live)
                     .opacity(model.showsFiles || model.fullPage ? 0 : 1)
                     .allowsHitTesting(!model.showsFiles && !model.fullPage)
-                if model.showsDropOffPage {
-                    DropOffPage(model: model, desk: model.desk).transition(.opacity)
+                Group { if model.showsDropOffPage {
+                    DropOffPage(model: model, tidy: model.tidy, butler: model.butler).transition(.opacity)
+                } else if model.extra == .media {
+                    MediaPage(model: model, desk: model.media).transition(.opacity)
+                } else if model.extra == .home {
+                    HomePage(model: model).transition(.opacity)
+                } else if model.showsImmich {
+                    ImmichPage(model: model).transition(.opacity)
                 } else if model.showsPhotos {
-                    PhotosView(model: model).transition(.opacity)
+                    PhotosPage(model: model, desk: model.photos).transition(.opacity)
                 } else if model.showsFiles {
                     FilesView(model: model).transition(.opacity)
                 } else {
                     HoverCard(pointer: model.pointer, theme: model.theme, bounds: model.mapSize)
-                }
+                } }
+                // The page a folder was opened on stays as it was, to come back to.
+                .opacity(model.showsFolder ? 0 : 1).allowsHitTesting(!model.showsFolder).accessibilityHidden(model.showsFolder)
+                if model.showsFolder { FolderPage(model: model, desk: model.folders).transition(.opacity) }
             }
             .animation(.easeInOut(duration: 0.25), value: model.showsFiles)
             // The photo library runs to the window's edges, like an app of its own.
             .padding(model.fullPage ? EdgeInsets() : Metrics.mapInsets)
         }
         // Above the photo library the bar takes Immich's own colour, so the two read as one page.
-        .background { if model.showsPhotos { PhotosBarColor(web: model.immichWeb).ignoresSafeArea() } }
+        .background { if model.showsImmich { PhotosBarColor(web: model.immichWeb).ignoresSafeArea() } }
+    }
+}
+
+extension AppModel.Page {
+    var title: LocalizedStringKey {
+        switch self {
+        case .disk: "硬盘"
+        case .photos: "照片"
+        case .media: "影音"
+        case .home: "备份与服务"
+        }
+    }
+}
+
+/// The way back beside the window's three buttons, and the pages in the middle: in the same
+/// place on every page.
+private struct TopBar: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject private var folders: FolderDesk
+    @ObservedObject private var media: MediaDesk
+    @ObservedObject private var photos: PhotoDesk
+
+    init(model: AppModel) {
+        self.model = model
+        (folders, media, photos) = (model.folders, model.media, model.photos)
     }
 
-    /// In full screen the photo bar lines up with Immich's logo; in a window it starts just
-    /// after the traffic lights.
-    private var leading: CGFloat {
-        guard model.fullPage else { return Metrics.mapInsets.leading }
-        return model.windowIsFullScreen && model.showsPhotos ? 17 : 76
+    var body: some View {
+        ZStack {
+            HStack {
+                back.transition(.scale(scale: 0.85, anchor: .leading).combined(with: .opacity))
+                Spacer()
+            }
+            // Without the window's buttons, in full screen, the bar starts at the edge.
+            .padding(.leading, model.windowIsFullScreen ? 17 : 76)
+            PageSwitch(model: model)
+        }
+        .frame(maxWidth: .infinity).frame(height: Metrics.barHeight)
+        .animation(.easeOut(duration: 0.18), value: model.focus)
+    }
+
+    @ViewBuilder private var back: some View {
+        if model.showsFolder {
+            BackButton(model: model, parent: folders.trail.dropLast().last?.name ?? model.pageName) { folders.back() }
+        } else if model.showsDropOffPage {
+            BackButton(model: model, parent: String(localized: "返回")) { model.closeDropOffPage() }
+        } else if model.extra == .media, media.openID != nil {
+            BackButton(model: model, parent: String(localized: "影音")) { media.leaveSet() }
+        } else if model.showsImmich {
+            // Back to the photos in Heirloom, or to their folders while it cannot show them.
+            BackButton(model: model, parent: photos.ready ? String(localized: "照片") : String(localized: "存放文件夹")) {
+                if photos.ready { model.photosInImmich = false } else { model.photosAsFolders = true }
+            }
+        } else if model.page == .disk, let parent = parentName {
+            BackButton(model: model, parent: parent)
+        }
     }
 
     /// The folder one level up, while inside a folder.
@@ -187,6 +244,53 @@ private struct MapArea: View {
         // The loose files of a folder go back to that folder's map.
         if model.files?.looseOnly == true { return catalog.crumbs(to: model.focus).last?.name }
         return catalog.crumbs(to: model.focus).dropLast().last?.name
+    }
+}
+
+/// 硬盘, 照片, 影音, 备份与服务.
+private struct PageSwitch: View {
+    @ObservedObject var model: AppModel
+    @Namespace private var pill
+
+    var body: some View {
+        let theme = model.theme
+        HStack(spacing: 2) {
+            ForEach(AppModel.Page.allCases, id: \.self) { page in
+                PageTab(theme: theme, page: page, on: model.page == page, pill: pill) { model.turn(to: page) }
+            }
+        }
+        .padding(3)
+        .background(theme.background.lighter(theme.isDark ? 0.055 : -0.035).color, in: Capsule())
+        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: model.page)
+        .accessibilityElement(children: .contain).accessibilityLabel(Text("页面"))
+    }
+}
+
+private struct PageTab: View {
+    let theme: Theme
+    let page: AppModel.Page
+    let on: Bool
+    let pill: Namespace.ID
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            // As wide as the bold word, so that nothing moves when another page is chosen.
+            Text(page.title).font(.system(size: 13, weight: .semibold)).opacity(0)
+                .overlay { Text(page.title).font(.system(size: 13, weight: on ? .semibold : .regular)).fixedSize() }
+                .foregroundStyle(on ? theme.ink(on: theme.accent).color : hovering ? theme.text.color : theme.text.color.opacity(0.82))
+                .padding(.horizontal, 17).frame(height: 30)
+                .background {
+                    if on { Capsule().fill(theme.accent.color).matchedGeometryEffect(id: "page", in: pill) }
+                    else if hovering { Capsule().fill(theme.line.color.opacity(0.08)) }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -244,13 +348,13 @@ struct PillButton: ButtonStyle {
             .padding(.horizontal, compact ? 11 : 16).padding(.vertical, compact ? 5 : 8)
             .foregroundStyle(filled ? theme.background.color : theme.text.color)
             .background(filled ? theme.text.color : .clear, in: Capsule())
-            .overlay(Capsule().strokeBorder(theme.text.color.opacity(filled ? 0 : 0.5)))
+            .overlay(Capsule(style: .circular).strokeBorder(theme.text.color.opacity(filled ? 0 : 0.5)))
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
-/// Goes up one folder; shown above the map while inside a folder.
-private struct BackButton: View {
+/// Goes up one folder, or back to the page before.
+struct BackButton: View {
     @ObservedObject var model: AppModel
     let parent: String
     var action: (() -> Void)?
@@ -341,6 +445,7 @@ private struct GearButton: View {
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
+        .accessibilityLabel(Text("设置"))
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(.spring(response: 0.4, dampingFraction: 0.6), value: hovering || open)

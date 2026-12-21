@@ -11,6 +11,8 @@ struct PairingView: View {
     @State private var saved: Pairing?
     @State private var busy = false
     @State private var error: HeirloomError?
+    /// The big disk is attached here: this Mac can become the home host.
+    @State private var isHost = false
 
     var body: some View {
         let theme = model.theme
@@ -41,9 +43,20 @@ struct PairingView: View {
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.top, 8)
+            if isHost {
+                HStack(spacing: 10) {
+                    Image(systemName: "macmini").font(.system(size: 15)).foregroundStyle(theme.secondaryText.color)
+                    Text("大硬盘就接在这台 Mac 上？").font(.system(size: 12.5)).foregroundStyle(theme.secondaryText.color)
+                    Spacer()
+                    Button("把它设成家里的主机") { model.hostSetupOpen = true }
+                        .buttonStyle(PillButton(theme: theme, filled: false, compact: true))
+                }
+                .padding(.top, 18)
+            }
         }
         .frame(width: 440, alignment: .leading)
         .onAppear {
+            isHost = HostController.isHostCandidate()
             saved = Keychain.load()
             address = saved?.serverURL ?? ""
         }

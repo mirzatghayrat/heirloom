@@ -12,19 +12,27 @@ struct RemoteTree: Sendable {
 
     /// Volumes the app shows under another name. The server and the file shares keep the
     /// original names; the tree, the map and the lists use the display names.
-    static let displayNames = ["Family": "资料", "Photos": "照片"]
+    static let familyName = String(localized: "资料")
+    static let photosName = String(localized: "照片")
+    static let displayNames = ["Family": familyName, "Photos": photosName]
     static let serverNames = Dictionary(uniqueKeysWithValues: displayNames.map { ($1, $0) })
+    /// The folder on the Family volume where things land before they are sorted. Its name on
+    /// the disk stays; only what is shown follows the app's language.
+    static let stagingServerName = "搬家中转"
+    static let stagingName = String(localized: "搬家中转")
 
     /// A tree path (`/资料/搬家中转`) as the server path the browse API and shares use
     /// (`Family/搬家中转`).
     static func serverPath(forTreePath path: String) -> String {
         var parts = path.split(separator: "/").map(String.init)
         if let first = parts.first, let original = serverNames[first] { parts[0] = original }
+        if parts.count > 1, parts[0] == "Family", parts[1] == stagingName { parts[1] = stagingServerName }
         return parts.joined(separator: "/")
     }
 
     static func treePath(forServerPath path: String) -> String {
         var parts = path.split(separator: "/").map(String.init)
+        if parts.count > 1, parts[0] == "Family", parts[1] == stagingServerName { parts[1] = stagingName }
         if let first = parts.first, let shown = displayNames[first] { parts[0] = shown }
         return "/" + parts.joined(separator: "/")
     }
@@ -36,6 +44,7 @@ struct RemoteTree: Sendable {
         guard !rows.isEmpty else { throw HeirloomError.server(200, "bad_tree") }
         var buckets: [VolumeScanner.LiveBucket] = []
         buckets.reserveCapacity(rows.count)
+        var family: Int32 = -2
         for (index, row) in rows.enumerated() {
             let cells = row.array
             guard cells.count >= 4 else { throw HeirloomError.server(200, "bad_tree") }
@@ -44,6 +53,8 @@ struct RemoteTree: Sendable {
                 throw HeirloomError.server(200, "bad_tree_order")
             }
             var name = cells[1].string ?? ""
+            if parent == 0, name == "Family" { family = Int32(index) }
+            if parent == family, name == Self.stagingServerName { name = Self.stagingName }
             if parent == 0, let shown = Self.displayNames[name] { name = shown }
             buckets.append(VolumeScanner.LiveBucket(parent: parent, name: name,
                                                     bytes: UInt64(max(0, cells[2].double ?? 0)),
@@ -55,7 +66,7 @@ struct RemoteTree: Sendable {
         let d = j["disk"]
         let total = UInt64(max(0, d["total_bytes"].double ?? 0))
         let available = UInt64(max(0, d["available_bytes"].double ?? 0))
-        disk = VolumeInfo(name: DriveName.friendly(model: d["model"].string, totalBytes: total) ?? d["name"].string ?? "家里的盘", identifier: "heirloom", totalBytes: total,
+        disk = VolumeInfo(name: DriveName.friendly(model: d["model"].string, totalBytes: total) ?? d["name"].string ?? String(localized: "家里的盘"), identifier: "heirloom", totalBytes: total,
                           availableBytes: available, freeBytes: available)
         otherDisks = j["other_disks"].array.map { o in
             let total = UInt64(max(0, o["total_bytes"].double ?? 0))
@@ -74,7 +85,7 @@ extension HeirloomClient {
         do {
             return try await json("/api/v1/tree?min_bytes=\(minBytes)", slow: true)
         } catch HeirloomError.server(404, _) {
-            throw HeirloomError.featureMissing("整块盘的地图")
+            throw HeirloomError.featureMissing(String(localized: "整块盘的地图"))
         }
     }
 }

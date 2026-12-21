@@ -43,10 +43,10 @@ enum Fmt {
     static func ago(_ d: Date?, now: Date = .now) -> String {
         guard let d else { return "—" }
         let s = now.timeIntervalSince(d)
-        if s < 120 { return "刚刚" }
-        if s < 3600 { return "\(Int(s / 60)) 分钟前" }
-        if s < 86400 { return "\(Int(s / 3600)) 小时前" }
-        return "\(Int(s / 86400)) 天前"
+        if s < 120 { return String(localized: "刚刚") }
+        if s < 3600 { return String(localized: "\(Int(s / 60)) 分钟前") }
+        if s < 86400 { return String(localized: "\(Int(s / 3600)) 小时前") }
+        return String(localized: "\(Int(s / 86400)) 天前")
     }
 
     private static func trim(_ s: String) -> String {

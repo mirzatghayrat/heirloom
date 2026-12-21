@@ -1,8 +1,61 @@
 import QuickLook
 import SwiftUI
 
-/// Drop-off as a page of its own: places to put things on the left, what waits on the right.
+/// Drop-off as a page of its own: what just arrived, the photos found on the disk, and
+/// what is stored more than once.
 struct DropOffPage: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var tidy: TidyDesk
+    @ObservedObject var butler: ButlerDesk
+
+    var body: some View {
+        Group {
+            if let stage = butler.stage, !butler.away {
+                ButlerView(model: model, desk: butler, stage: stage).transition(.opacity)
+            } else if butler.known || !model.interactive {
+                lists.transition(.opacity)
+            } else {
+                ButlerComing(theme: model.theme)
+            }
+        }
+        .animation(.easeInOut(duration: 0.22), value: butler.away)
+        .animation(.easeInOut(duration: 0.22), value: butler.butler == nil)
+        .onAppear { if model.interactive { tidy.watch(); butler.watch() } }
+        .onDisappear { tidy.stopWatching(); butler.stopWatching() }
+    }
+
+    /// The plain lists: all there is without a butler, and one step behind it with one.
+    private var lists: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                if butler.butler != nil {
+                    Button { butler.away = false } label: {
+                        Label("管家", systemImage: "chevron.left").font(.system(size: 13, weight: .medium))
+                    }
+                    .buttonStyle(PillButton(theme: model.theme, filled: false, compact: true)).help("回到管家（Esc）")
+                }
+                TidyTabs(tidy: tidy, theme: model.theme)
+                Spacer()
+            }
+            .padding(.horizontal, 28)
+            switch tidy.tab {
+            case .arrived: ArrivedView(model: model, desk: model.desk)
+            case .photos: FoundPhotosView(model: model, tidy: tidy).modifier(TidyColumn())
+            case .duplicates: DuplicatesView(model: model, tidy: tidy).modifier(TidyColumn())
+            }
+        }
+    }
+}
+
+private struct TidyColumn: ViewModifier {
+    func body(content: Content) -> some View {
+        content.frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 22)
+    }
+}
+
+/// What waits in Drop-off: places to put things on the left, the things on the right.
+private struct ArrivedView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var desk: DropOffDesk
 
@@ -41,7 +94,7 @@ struct DropOffPage: View {
         let theme = model.theme
         return HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("Drop-off").font(.system(size: 26, weight: .semibold))
-            Text("\(desk.items.count) 样 · \(Format.size(UInt64(desk.totalBytes)))")
+            Text(String(localized: "\(desk.items.count) 样 · \(Format.size(UInt64(desk.totalBytes)))"))
                 .font(.system(size: 13)).monospacedDigit()
                 .foregroundStyle(theme.secondaryText.color)
             if desk.loading { ProgressView().controlSize(.small) }
@@ -120,7 +173,7 @@ private struct PlacesColumn: View {
             .reduce(into: [String: Int]()) { $0[$1.key, default: 0] += $1.value }
             .sorted { $0.value > $1.value }.map(\.key)
         for path in made + used where path != Paths.dropOff && seen.insert(path).inserted {
-            out.append((DropOffDesk.title(of: path).replacingOccurrences(of: "资料 › ", with: ""), path))
+            out.append((DropOffDesk.title(of: path).replacingOccurrences(of: RemoteTree.familyName + " › ", with: ""), path))
         }
         for target in model.moveTargets where !target.path.isEmpty && model.serverPath(of: model.focus) != target.path
             && target.path != Paths.dropOff && !target.path.hasPrefix(Paths.dropOff + "/") {
@@ -220,7 +273,7 @@ private struct DuplicatesBanner: View {
         HStack(spacing: 10) {
             Image(systemName: "square.on.square").font(.system(size: 14)).foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(dups.count) 样盘上已经有一模一样的了 · \(Format.size(UInt64(bytes)))")
+                Text(String(localized: "\(dups.count) 样盘上已经有一模一样的了 · \(Format.size(UInt64(bytes)))"))
                     .font(.system(size: 13, weight: .medium))
                 Text("内容完全相同，另一份在别的文件夹里。可以只留那一份。")
                     .font(.system(size: 11.5)).foregroundStyle(theme.secondaryText.color)
@@ -292,7 +345,7 @@ private struct DropRow: View {
                 Button {
                     desk.ask(.move([item.name], to: place))
                 } label: {
-                    Label("放到 \(DropOffDesk.title(of: place).replacingOccurrences(of: "资料 › ", with: ""))",
+                    Label("放到 \(DropOffDesk.title(of: place).replacingOccurrences(of: RemoteTree.familyName + " › ", with: ""))",
                           systemImage: "arrow.turn.down.right")
                         .font(.system(size: 11.5)).lineLimit(1)
                 }
@@ -344,7 +397,7 @@ private struct SelectionBar: View {
         let bytes = picked.reduce(Int64(0)) { $0 + max(0, $1.bytes) }
         let media = picked.filter { DropKind.of($0) == .media }
         HStack(spacing: 10) {
-            Text("已选 \(picked.count) 样 · \(Format.size(UInt64(bytes)))").font(.system(size: 13, weight: .medium))
+            Text(String(localized: "已选 \(picked.count) 样 · \(Format.size(UInt64(bytes)))")).font(.system(size: 13, weight: .medium))
             Spacer()
             if desk.canImport, !media.isEmpty {
                 Button { desk.ask(.importPhotos(media.map(\.name))) } label: {
@@ -425,5 +478,24 @@ private struct Scrolling<Content: View>: View {
 
     var body: some View {
         if live { ScrollView { content } } else { content.frame(maxHeight: .infinity, alignment: .top) }
+    }
+}
+
+/// Shown when the Mac mini takes a moment to say what the butler has done; never for a blink.
+private struct ButlerComing: View {
+    let theme: Theme
+    @State private var slow = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ProgressView().controlSize(.small)
+            Text("正在问 Mac mini…").font(.system(size: 13)).foregroundStyle(theme.secondaryText.color)
+        }
+        .opacity(slow ? 1 : 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task {
+            try? await Task.sleep(for: .milliseconds(400))
+            withAnimation(.easeOut(duration: 0.3)) { slow = true }
+        }
     }
 }

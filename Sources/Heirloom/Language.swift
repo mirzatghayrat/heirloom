@@ -9,6 +9,14 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// The ones to choose from: none while the app comes in one language only.
+    static var offered: [AppLanguage] { offered(from: Bundle.main.localizations) }
+
+    static func offered(from tables: [String]) -> [AppLanguage] {
+        let there = allCases.filter { tables.contains($0.rawValue) }
+        return there.count > 1 ? [.system] + there : []
+    }
+
     /// Each language is listed in itself, so anyone can find their own.
     var nativeName: String? {
         switch self {

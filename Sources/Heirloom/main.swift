@@ -12,7 +12,9 @@ if !UserDefaults.standard.bool(forKey: "languageDefaulted") {
     UserDefaults.standard.set(true, forKey: "languageDefaulted")
     if AppLanguage.saved == .system { AppLanguage.simplifiedChinese.save() }
 }
-if arguments.contains("--snapshot") {
+if arguments.contains("--host-agent") {
+    MainActor.assumeIsolated { HostAgent.command(arguments) }
+} else if arguments.contains("--snapshot") {
     MainActor.assumeIsolated { Snapshot.run(arguments) }
 } else {
     HeirloomApp.main()

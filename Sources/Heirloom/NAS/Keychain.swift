@@ -46,6 +46,13 @@ enum Keychain {
     private static let service = "Heirloom"
     private static let account = "pairing"
 
+    /// Off the main thread: while macOS asks the user, this does not return.
+    static func read() async -> Pairing? {
+        await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: load()) }
+        }
+    }
+
     static func load() -> Pairing? {
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

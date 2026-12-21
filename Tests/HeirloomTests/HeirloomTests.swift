@@ -322,11 +322,29 @@ private let sampleRows: [[Any]] = [
     #expect(known.progress == 0.25)
 }
 
-@Test func onlyWhatIsDownloadingCountsAsMovingIn() throws {
-    let copied = MigrationSource(try JSON.parse(Data(#"{"name":"旧电脑归档","state":"copied","bytes":7.57e10}"#.utf8)))
-    let downloading = MigrationSource(try JSON.parse(Data(#"{"name":"网盘下载","state":"downloading","bytes":1e12}"#.utf8)))
-    #expect(!copied.isMoving)
-    #expect(downloading.isMoving)
+@Test func onlyWhatIsReallyArrivingCountsAsMovingIn() throws {
+    func source(_ state: String, _ bytes: Double, rate: Double?) throws -> MigrationSource {
+        var body: [String: Any] = ["id": "a", "name": "网盘下载", "state": state, "bytes": bytes]
+        body["rate_bytes_per_s"] = rate
+        return MigrationSource(try JSON.parse(JSONSerialization.data(withJSONObject: body)))
+    }
+    #expect(try !source("copied", 1e12, rate: 5e6).isMoving)
+    // The state still says so, but nothing has come in: not moving.
+    #expect(try !source("downloading", 1e12, rate: 0).isMoving)
+    #expect(try !source("downloading", 1e12, rate: nil).isMoving)
+    let start = Date(timeIntervalSince1970: 1_000_000), arriving = try source("downloading", 1e12, rate: 5e6)
+    var watch = MovingWatch()
+    #expect(!watch.isMoving(arriving, at: start))
+    watch.note([arriving], at: start)
+    #expect(watch.isMoving(arriving, at: start))
+    // The average speed stays above zero for hours; standing still ends it sooner.
+    let later = start.addingTimeInterval(MovingWatch.patience + 60)
+    watch.note([arriving], at: later)
+    #expect(!watch.isMoving(arriving, at: later))
+    #expect(!MovingWatch(watch.seen).isMoving(arriving, at: later))
+    let more = try source("downloading", 1.1e12, rate: 5e6)
+    watch.note([more], at: later)
+    #expect(watch.isMoving(more, at: later))
 }
 
 @Test func theCountdownSaysWhenTheNextWholeDiskCountIs() {
@@ -381,4 +399,9 @@ private let sampleRows: [[Any]] = [
     #expect(ShareMap.extraShareNames == ["Arslan", "Media"])
     #expect(ShareMap.defaults["Family/搬家中转"] == "搬家中转")
     #expect(ShareMap.defaults["Media"] == "Media")
+}
+
+@Test func aLanguageIsOnlyOfferedWhenThereIsAChoice() {
+    #expect(AppLanguage.offered(from: ["zh-Hans", "Base", "zh-Hans"]).isEmpty)
+    #expect(AppLanguage.offered(from: ["en", "zh-Hans"]) == [.system, .simplifiedChinese, .english])
 }

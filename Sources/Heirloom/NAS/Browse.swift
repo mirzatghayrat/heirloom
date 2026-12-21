@@ -52,8 +52,8 @@ enum Paths {
 
     /// What the app calls a path component. The Family volume shows as 资料.
     static func displayName(_ component: String, atTop: Bool) -> String {
-        if atTop && component == "Family" { return "资料" }
-        if atTop && component == "Photos" { return "照片" }
+        if atTop && component == "Family" { return RemoteTree.familyName }
+        if atTop && component == "Photos" { return RemoteTree.photosName }
         return component
     }
 
@@ -68,7 +68,7 @@ extension HeirloomClient {
             let j = try await json("/api/v1/browse?path=\(Paths.query(path))\(fresh ? "&fresh=1" : "")")
             return Listing(j, path: path)
         } catch HeirloomError.server(404, let code) where code != "not_found" || path.isEmpty {
-            throw HeirloomError.featureMissing("浏览文件夹")
+            throw HeirloomError.featureMissing(String(localized: "浏览文件夹"))
         }
     }
 
@@ -78,7 +78,7 @@ extension HeirloomClient {
         let q = paths.map { "path=\(Paths.query($0))" }.joined(separator: "&")
         let j: JSON
         do { j = try await json("/api/v1/files/hash?\(q)", slow: true) }
-        catch HeirloomError.server(404, _) { throw HeirloomError.featureMissing("核对文件") }
+        catch HeirloomError.server(404, _) { throw HeirloomError.featureMissing(String(localized: "核对文件")) }
         var out: [String: String?] = [:]
         for p in paths { out[p] = j["hashes"][p].string }
         return out
